@@ -24,13 +24,19 @@ with them.
 | `dt.format("%Y%m%d%H%M%SZ")` | `ts.strftime("%Y%m%d%H%M%SZ").to_string()` |
 | `dt.timestamp()` / `DateTime::from_timestamp(secs, 0)` | `ts.as_second()` / `Timestamp::from_second(secs)?` |
 
-To convert an existing `chrono` value at a boundary:
+To convert an existing `chrono` value at a boundary, go through seconds and
+nanoseconds. `timestamp_nanos_opt()` is not suitable: it returns `None` for dates
+outside roughly 1677 to 2262, which `Timestamp` can represent.
 
 ```rust
 // chrono -> jiff
-let ts = jiff::Timestamp::from_nanosecond(dt.timestamp_nanos_opt()? as i128)?;
-// jiff -> chrono (for instants at or after 1970)
-let dt = chrono::DateTime::from_timestamp(ts.as_second(), ts.subsec_nanosecond() as u32)?;
+let ts = jiff::Timestamp::new(dt.timestamp(), dt.timestamp_subsec_nanos() as i32)?;
+// jiff -> chrono (returns None only if chrono cannot hold the instant)
+let ns = ts.as_nanosecond();
+let dt = chrono::DateTime::from_timestamp(
+    ns.div_euclid(1_000_000_000) as i64,
+    ns.rem_euclid(1_000_000_000) as u32,
+);
 ```
 
 `jiff`'s `Timestamp` has no calendar accessors (`year()`, `month()`, ...). To read
