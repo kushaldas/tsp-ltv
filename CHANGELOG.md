@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Security
+
+- Update `curve25519-dalek` to 5.1.0 (RUSTSEC-2026-0620, scalar multiplication
+  arithmetic bug in the AVX-512 backend). It is pulled in through Kryptering's
+  `ed25519-dalek` and `x25519-dalek`; this is a lockfile-only change.
+- Update `url` to 2.5.9 (RUSTSEC-2026-0592, stack overflow in `Url::origin()`
+  on nested `blob:` URLs).
+
 ## 0.6.1 [2026-11-09]
 
 ### Security
