@@ -1,8 +1,64 @@
 # Dependency ecosystem status
 
-**Last reviewed:** 2026-11-08 (previous: 2026-10-16)
+**Last reviewed:** 2026-11-30 (previous: 2026-11-08)
 **Tool:** `cargo outdated --depth 1` against the top-level `Cargo.toml`
 **Scope:** direct deps only (transitives are `cargo audit`'s job)
+
+## Audit remediation and time library (2026-11-30)
+
+`chrono` is unmaintained (RUSTSEC-2026-0543, no patched version) and part of the
+public API, so it is replaced by `jiff` 1.0 in a breaking release (0.7.0). The
+decision is in `docs/adr/0016-replace-chrono-with-jiff.md` and the downstream
+conversion table is in `docs/migrating-chrono-to-jiff.md`.
+
+- `jiff` 1.0.3 is a direct dependency with `default-features = false` and `std`
+  only, so no time-zone database is built. It declares `rust-version = "1.85"`,
+  below this crate's 1.88. The requirement floats (`1`); the MSRV CI job checks
+  only the locked version, so recheck after a `jiff` 1.x update.
+- The shipped tree gains `jiff` and `jiff-core` on Linux. `chrono`,
+  `iana-time-zone`, `android_system_properties` and the `windows-*` crates leave
+  the lockfile.
+- The exact `time = "=0.3.53"` dev-dependency pin, which holds `rcgen`'s
+  transitive `time` on an audited release, is unchanged. `time` is still not a
+  shipped dependency.
+- The temporary `RUSTSEC-2026-0543` allow-list entry added while the replacement
+  was in review is removed again; the only exception left is RUSTSEC-2023-0071.
+
+Lockfile-only roll-forwards:
+
+```
+curve25519-dalek  5.0.0 -> 5.1.0   (RUSTSEC-2026-0620, AVX-512 scalar multiplication;
+                                    reached through Kryptering's ed25519-dalek / x25519-dalek)
+url               2.5.8 -> 2.5.9   (RUSTSEC-2026-0592, Url::origin() stack overflow)
+form_urlencoded   1.2.2 -> 1.2.3   (follows url)
+```
+
+Verification: `cargo audit --deny warnings` exits 0 locally; `cargo test --locked
+--lib` passes (261), as does the `rustcrypto,legacy-algorithms` feature set (76).
+
+`cargo outdated --depth 1` on 2026-11-30 (cargo-outdated 0.19.0; direct deps a
+major behind, none taken in this change):
+
+| Crate | Current | Latest | Note |
+|---|---|---|---|
+| `der` / `spki` / `const-oid` / `pem-rfc7468` | 0.7.10 / 0.7.3 / 0.9.6 / 0.7.0 | 0.8.3 / 0.8.1 / 0.10.3 / 1.0.0 | format wave, as before |
+| `x509-cert` | 0.2.5 | 0.3.1 | format wave, as before |
+| `base64` | 0.22.1 | 0.23.1 | standalone; defer to a dedicated change |
+| `reqwest` | 0.12.28 | 0.13.5 | feature rename, see the reqwest section |
+| `rsa` (dev) | 0.9.10 | 0.10.0 | now a stable release (see below) |
+| `sha1` / `sha2` (dev) | 0.10.7 / 0.10.9 | 0.11.0 / 0.11.2 | digest wave |
+| `rand` (dev) | 0.8.8 | 0.10.4 | rand_core wave |
+| `rcgen` / `time` (dev) | 0.13.2 / 0.3.53 | 0.14.10 / 0.3.55 | `=` pins kept, see above |
+
+`rsa` 0.10.0 is out as a stable release; earlier sections of this document that
+wait for "`rsa` 0.10 still rc" predate it and have not been re-evaluated here.
+`cargo outdated` also reports that the `sha2` feature of `rsa` is obsolete in
+0.10.0, which matters for the dev dependency `rsa = { features = ["sha2"] }` when
+that wave is taken.
+
+In-range updates are available and were not taken in this change, for example
+`kryptering` 0.7.0 -> 0.7.1 and `webpki-roots` 1.0.11 -> 1.0.12; a dry-run
+`cargo update` would lock 25 packages.
 
 ## Audit remediation (2026-11-08)
 
