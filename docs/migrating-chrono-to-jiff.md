@@ -22,7 +22,13 @@ with them.
 | `DateTime::parse_from_rfc3339(s)?.with_timezone(&Utc)` | `s.parse::<jiff::Timestamp>()?` |
 | `dt.to_rfc3339()` (`...+00:00`) | `ts.to_string()` (`...Z`, with fractional digits when non-zero) |
 | `dt.format("%Y%m%d%H%M%SZ")` | `ts.strftime("%Y%m%d%H%M%SZ").to_string()` |
-| `dt.timestamp()` / `DateTime::from_timestamp(secs, 0)` | `ts.as_second()` / `Timestamp::from_second(secs)?` |
+| `dt.timestamp()` / `DateTime::from_timestamp(secs, 0)` | `ts.as_nanosecond().div_euclid(1_000_000_000)` / `Timestamp::from_second(secs)?` |
+
+`ts.as_second()` truncates toward zero, while `chrono`'s `timestamp()` rounds down,
+so they differ for an instant before 1970 that has a fractional second
+(`1969-12-31T23:59:59.5Z` is `-1` in `chrono` and `0` with `as_second()`). The
+division above matches `chrono`; `as_second()` is the same only when the instant is
+at or after 1970, or has no fractional part.
 
 To convert an existing `chrono` value at a boundary, go through seconds and
 nanoseconds. `timestamp_nanos_opt()` is not suitable: it returns `None` for dates
