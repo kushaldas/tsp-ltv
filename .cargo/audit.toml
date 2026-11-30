@@ -8,4 +8,10 @@ ignore = [
     # use its PKCS#11 path. Remove this entry when RustCrypto ships the fix.
     # Upstream: https://github.com/RustCrypto/RSA/issues/19
     "RUSTSEC-2023-0071",
+
+    # RUSTSEC-2026-0543 — chrono is unmaintained (no vulnerability, no patched
+    # version). TEMPORARY: the replacement is in review, and this entry is removed
+    # when it lands. chrono is part of the public API, so it cannot be swapped
+    # out without a breaking release.
+    "RUSTSEC-2026-0543",
 ]
