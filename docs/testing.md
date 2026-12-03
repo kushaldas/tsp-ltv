@@ -2,10 +2,23 @@
 
 ## Parallel jobs
 
-`.github/workflows/ci.yml` runs formatting, Clippy, provider test suites,
-dependency isolation, invalid-feature checks, MSRV, and FIPS independently.
-Only the final `test` status waits for the other jobs. It retains the old status
-name for branch protection and fails if any dependency fails or is skipped.
+`.github/workflows/ci.yml` first classifies changed paths. Changes limited to
+root `README.md`, root `CHANGELOG.md`, and `docs/**` run only this lightweight
+filter and the final `test` status. All other changes run formatting, Clippy,
+provider test suites, dependency isolation, invalid-feature checks, MSRV, and
+FIPS in parallel after the filter.
+
+Pull requests compare the whole PR against its merge base; pushes compare the
+before/after commits. A docs-only follow-up on a PR that also changes code
+therefore still runs full CI. Renames inspect both the old and new paths, so
+moving code into `docs/` cannot bypass checks. Manual runs, initial pushes,
+and unavailable comparison history always run full CI.
+
+The final `test` status retains the name used by branch protection. It accepts
+skipped jobs only when change classification succeeded and confirmed a
+documentation-only change. Failures, cancellations, and unexpected skips still
+fail the gate. The workflow itself is not path-filtered, avoiding a required
+check that stays pending on docs-only PRs.
 
 - Test matrix: default RustCrypto, RustCrypto with PQ, document-only RustCrypto,
   and AWS-LC with AWS-LC TLS.

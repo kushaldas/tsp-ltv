@@ -10,7 +10,54 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  changes:
+    name: Classify changes
+    runs-on: ubuntu-latest
+    outputs:
+      run_ci: ${{ steps.filter.outputs.run_ci }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Decide whether full CI is needed
+        id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          python3 - <<'PYTHON'
+          import os
+          import subprocess
+
+          event = os.environ["EVENT_NAME"]
+          base = os.environ["BASE_SHA"]
+          head = os.environ["HEAD_SHA"]
+          run_ci = True
+          # Manual runs, initial pushes, and unavailable history run full CI.
+          if event in ("push", "pull_request") and base and set(base) != {"0"}:
+              separator = "..." if event == "pull_request" else ".."
+              try:
+                  changed = subprocess.check_output([
+                      "git", "diff", "--name-only", "--no-renames", "-z",
+                      f"{base}{separator}{head}", "--",
+                  ])
+                  paths = [path for path in changed.split(b"\0") if path]
+                  run_ci = any(
+                      path not in (b"README.md", b"CHANGELOG.md")
+                      and not path.startswith(b"docs/")
+                      for path in paths
+                  )
+              except subprocess.CalledProcessError:
+                  print("Unable to compare changes; running full CI")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write(f"run_ci={str(run_ci).lower()}\n")
+          print("Full CI required" if run_ci else "Documentation-only change; skipping full CI")
+          PYTHON
+
   format:
+    needs: changes
+    if: needs.changes.outputs.run_ci == 'true'
     name: Formatting
     runs-on: ubuntu-latest
     steps:
@@ -21,6 +68,8 @@ jobs:
       - run: cargo fmt --all -- --check
 
   clippy:
+    needs: changes
+    if: needs.changes.outputs.run_ci == 'true'
     name: Clippy (${{ matrix.name }})
     strategy:
       fail-fast: false
@@ -42,6 +91,8 @@ jobs:
       - run: cargo clippy --locked --tests ${{ matrix.args }} -- -D warnings
 
   tests:
+    needs: changes
+    if: needs.changes.outputs.run_ci == 'true'
     name: Tests (${{ matrix.name }})
     strategy:
       fail-fast: false
@@ -76,6 +127,8 @@ jobs:
       - run: cargo test --locked ${{ matrix.args }}
 
   provider-isolation:
+    needs: changes
+    if: needs.changes.outputs.run_ci == 'true'
     name: AWS-LC dependency isolation
     runs-on: ubuntu-latest
     steps:
@@ -98,6 +151,8 @@ jobs:
           fi
 
   invalid-features:
+    needs: changes
+    if: needs.changes.outputs.run_ci == 'true'
     name: Reject invalid features (${{ matrix.name }})
     strategy:
       fail-fast: false
@@ -158,6 +213,8 @@ jobs:
           grep -F -- "$EXPECTED_ERROR" /tmp/invalid-features.log
 
   msrv:
+    needs: changes
+    if: needs.changes.outputs.run_ci == 'true'
     name: Rust 1.88 MSRV
     runs-on: ubuntu-latest
     steps:
@@ -171,6 +228,8 @@ jobs:
       - run: cargo check --locked
 
   fips:
+    needs: changes
+    if: needs.changes.outputs.run_ci == 'true'
     name: FIPS (${{ matrix.runner }}, ${{ matrix.test }})
     strategy:
       fail-fast: false
@@ -194,20 +253,30 @@ jobs:
       # Separate processes are essential: initialization changes global state.
       - run: cargo test --locked --no-default-features --features tsp,ltv,blocking,legacy-algorithms,fips,tls-aws-lc --test ${{ matrix.test }}
 
-  # Keep the original status name for branch protection. All work above starts
-  # independently; this gate cannot succeed when a matrix job fails or is skipped.
+  # Always report the required status, including for documentation-only changes.
+  # Skipped jobs are accepted only after the filter confirms full CI is unnecessary.
   test:
     if: always()
-    needs: [format, clippy, tests, provider-isolation, invalid-features, msrv, fips]
+    needs: [changes, format, clippy, tests, provider-isolation, invalid-features, msrv, fips]
     runs-on: ubuntu-latest
     steps:
       - name: Require every CI job to pass
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          RUN_CI: ${{ needs.changes.outputs.run_ci }}
         run: |
+          if [ "$CHANGES_RESULT" != success ]; then
+            echo "::error::Change classification did not succeed"
+            exit 1
+          fi
           for result in $RESULTS; do
-            if [ "$result" != success ]; then
-              echo "::error::A required CI job did not succeed: $result"
-              exit 1
+            if [ "$result" = success ]; then
+              continue
             fi
+            if [ "$RUN_CI" = false ] && [ "$result" = skipped ]; then
+              continue
+            fi
+            echo "::error::A required CI job did not succeed: $result"
+            exit 1
           done
