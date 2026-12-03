@@ -6,6 +6,16 @@ stores, and certificate chain building used by
 [underskrift](https://github.com/kushaldas/underskrift) (PAdES/CAdES),
 bergshamra (XAdES), and jades (JAdES).
 
+## Post-quantum certificate signatures
+
+Enable `post-quantum` with the RustCrypto provider to verify pure ML-DSA
+44/65/87 and SLH-DSA/SHA-2 128s/128f/192s/192f/256s/256f certificates and CRLs.
+The shared verifier binds the signature OID to the issuer's exact parameter
+set, forbids algorithm parameters (including NULL), and uses an empty context,
+as specified in RFC 9881 and RFC 9909. Chain validity, CA constraints, key
+usage, trust anchors, and revocation policy remain enforced. This does not
+add PQ TLS, prehash signatures, SHAKE parameter sets, or composite signatures.
+
 ## Features
 
 - **RFC 3161 timestamping** — TSA client and pool with failover, TimeStampReq/Resp

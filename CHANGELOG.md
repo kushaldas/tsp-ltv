@@ -2,6 +2,15 @@
 
 ## 0.7.0 [Unreleased]
 
+### Added
+
+- Add opt-in `post-quantum` certificate and CRL verification for ML-DSA-44/65/87
+  and SLH-DSA/SHA-2 128s/128f/192s/192f/256s/256f through Kryptering 0.7.1.
+- Require exact signature/SPKI parameter sets, absent AlgorithmIdentifier
+  parameters, and pure signatures with empty contexts. Existing trust-chain,
+  validity, CA constraints, and revocation enforcement remain in place.
+- Add public fixtures and root/intermediate/leaf/CRL and mixed-chain tests.
+
 ### Security
 
 - Update `curve25519-dalek` to 5.1.0 (RUSTSEC-2026-0620, scalar multiplication

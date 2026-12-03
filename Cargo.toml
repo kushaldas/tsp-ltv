@@ -9,6 +9,7 @@ description = "Shared timestamping (RFC 3161) and long-term validation (OCSP, CR
 repository = "https://github.com/kushaldas/tsp-ltv"
 readme = "README.md"
 license = "BSD-2-Clause"
+include = ["src/**", "tests/**", "docs/**", "Cargo.toml", "Cargo.lock", "README.md", "CHANGELOG.md", "LICENSE"]
 keywords = ["tsp", "ocsp", "crl", "x509", "digital-signature"]
 categories = ["cryptography"]
 
@@ -33,6 +34,8 @@ tls-aws-lc = ["kryptering/tls-aws-lc"]
 # Compliance mode. Explicit backend initialization is required before use.
 fips = ["aws-lc", "kryptering/fips"]
 legacy-algorithms = ["kryptering/legacy"]
+# Pure ML-DSA and SLH-DSA certificate/CRL signatures (empty context).
+post-quantum = ["kryptering/post-quantum"]
 
 # RFC 3161 timestamping (TSA client)
 tsp = [
@@ -50,7 +53,7 @@ ltv = ["tsp"]
 blocking = ["dep:tokio"]
 
 [dependencies]
-kryptering = { version = "0.7.0", default-features = false }
+kryptering = { version = "0.7.1", default-features = false }
 # CMS / PKCS#7 / X.509 (RustCrypto ecosystem)
 cms = { version = "0.2", features = ["alloc"] }
 x509-cert = { version = "0.2", features = ["pem"] }
