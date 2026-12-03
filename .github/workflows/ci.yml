@@ -88,9 +88,13 @@ jobs:
         run: |
           cargo tree --locked --no-default-features --features tsp,ltv,blocking,aws-lc,tls-aws-lc,legacy-algorithms -e normal --prefix none > /tmp/tsp-ltv-aws-tree.txt
           forbidden='^(rsa|dsa|ecdsa|p256|p384|p521|ed25519-dalek|x25519-dalek|aes|aes-gcm|cbc|des|sha1|sha2|sha3|hmac|ml-dsa|slh-dsa|ml-kem) v'
-          if rg "$forbidden" /tmp/tsp-ltv-aws-tree.txt; then
+          if grep -E "$forbidden" /tmp/tsp-ltv-aws-tree.txt; then
             echo "::error::AWS-LC build includes a RustCrypto primitive implementation"
             exit 1
+          else
+            # Only exit 1 means no matches; search errors must fail the job.
+            grep_status=$?
+            test "$grep_status" -eq 1
           fi
 
   invalid-features:
@@ -151,7 +155,7 @@ jobs:
           fi
           cat /tmp/invalid-features.log
           # A download or native build error must not count as policy enforcement.
-          rg --fixed-strings "$EXPECTED_ERROR" /tmp/invalid-features.log
+          grep -F -- "$EXPECTED_ERROR" /tmp/invalid-features.log
 
   msrv:
     name: Rust 1.88 MSRV
