@@ -357,6 +357,7 @@ fn utc_from_parts(
 /// anything we could hold" or "earlier than anything we could hold", which the
 /// clamped value gives. This matches `chrono`, where such a sum was simply a very
 /// distant instant.
+#[cfg(any(feature = "ltv", test))]
 pub(crate) fn saturating_add(ts: jiff::Timestamp, d: jiff::SignedDuration) -> jiff::Timestamp {
     ts.checked_add(d).unwrap_or(if d.is_negative() {
         jiff::Timestamp::MIN
@@ -367,6 +368,7 @@ pub(crate) fn saturating_add(ts: jiff::Timestamp, d: jiff::SignedDuration) -> ji
 
 /// Convert a `der::DateTime` (as found in certificate validity periods) to a
 /// UTC instant.
+#[cfg(any(feature = "ltv", test))]
 pub(crate) fn der_datetime_to_utc(dt: &der::DateTime) -> Result<jiff::Timestamp, String> {
     utc_from_parts(
         i32::from(dt.year()),

@@ -500,6 +500,10 @@ fn extensions_contain_oid(extensions_body: &[u8], target_oid: &[u8]) -> Result<b
 
 /// Parse a DER-encoded CRL into its structural components.
 ///
+/// The signed inner and outer signature AlgorithmIdentifiers must match in
+/// both OID and parameters. Algorithm-specific parameter restrictions are
+/// enforced by [`verify_crl_signature`].
+///
 /// ```text
 /// CertificateList ::= SEQUENCE {
 ///     tbsCertList          TBSCertList,
@@ -528,7 +532,7 @@ pub fn parse_crl(crl_der: &[u8]) -> Result<ParsedCrl, LtvError> {
     }
 
     // Parse the three children: tbsCertList, signatureAlgorithm, signatureValue
-    let (tbs_tag, tbs_value, rest) = parse_tlv_with_rest(&outer_body)
+    let (tbs_tag, _tbs_value, rest) = parse_tlv_with_rest(&outer_body)
         .map_err(|e| LtvError::Crl(format!("CRL tbsCertList: {e}")))?;
     if tbs_tag != 0x30 {
         return Err(LtvError::Crl(format!(
@@ -570,29 +574,9 @@ pub fn parse_crl(crl_der: &[u8]) -> Result<ParsedCrl, LtvError> {
     }
     let signature_bytes = sig_val_body[1..].to_vec();
 
-    // Parse TBSCertList body
-    let mut tbs_pos = tbs_value;
-
-    // Optional: version [0] EXPLICIT INTEGER (v2 = 1)
-    if !tbs_pos.is_empty() && tbs_pos[0] == 0x02 {
-        // Check if first field is an INTEGER — could be version if small,
-        // or could be the AlgorithmIdentifier. Actually version is optional
-        // and v1 CRLs might omit it. The next field after optional version
-        // is a SEQUENCE (AlgorithmIdentifier). Let's peek:
-        // If we see INTEGER, skip it as version.
-        let (_, _, r) =
-            parse_tlv_with_rest(tbs_pos).map_err(|e| LtvError::Crl(format!("CRL version: {e}")))?;
-        tbs_pos = r;
-    }
-
-    // signature AlgorithmIdentifier (SEQUENCE) — skip, we got it from outer
-    if !tbs_pos.is_empty() {
-        let (tag, _, r) = parse_tlv_with_rest(tbs_pos)
-            .map_err(|e| LtvError::Crl(format!("CRL inner sigAlg: {e}")))?;
-        if tag == 0x30 {
-            tbs_pos = r;
-        }
-    }
+    // Bind the outer identifier to the one covered by the signature before
+    // parsing the remaining TBSCertList fields.
+    let mut tbs_pos = check_crl_signature_algorithm(&tbs_bytes, &signature_algorithm)?;
 
     // issuer Name (SEQUENCE)
     let (issuer_tag, _issuer_body, rest_after_issuer) =
@@ -691,6 +675,40 @@ pub fn parse_crl(crl_der: &[u8]) -> Result<ParsedCrl, LtvError> {
         next_update,
         revoked_entries,
     })
+}
+
+/// Check the signed algorithm against the outer identifier and return the
+/// TBSCertList body following it. Read from the actual signed bytes so this
+/// also protects callers that construct or modify a public `ParsedCrl`.
+fn check_crl_signature_algorithm<'a>(
+    tbs_bytes: &'a [u8],
+    outer: &spki::AlgorithmIdentifierOwned,
+) -> Result<&'a [u8], LtvError> {
+    use der::Decode;
+
+    let (tag, mut body, rest) = parse_tlv_with_rest(tbs_bytes)
+        .map_err(|e| LtvError::Crl(format!("CRL tbsCertList: {e}")))?;
+    if tag != 0x30 || !rest.is_empty() {
+        return Err(LtvError::Crl(
+            "expected a single tbsCertList SEQUENCE".into(),
+        ));
+    }
+    // Version is an optional INTEGER (v2 = 1); v1 CRLs omit it.
+    if body.first() == Some(&0x02) {
+        let (_, _, rest) =
+            parse_tlv_with_rest(body).map_err(|e| LtvError::Crl(format!("CRL version: {e}")))?;
+        body = rest;
+    }
+    let (_, _, rest) =
+        parse_tlv_with_rest(body).map_err(|e| LtvError::Crl(format!("CRL inner sigAlg: {e}")))?;
+    let inner = spki::AlgorithmIdentifierOwned::from_der(&body[..body.len() - rest.len()])
+        .map_err(|e| LtvError::Crl(format!("CRL inner signatureAlgorithm decode: {e}")))?;
+    if inner != *outer {
+        return Err(LtvError::Crl(
+            "outer signatureAlgorithm does not match the signed TBSCertList.signature".into(),
+        ));
+    }
+    Ok(rest)
 }
 
 /// Parse the revokedCertificates SEQUENCE body.
@@ -797,7 +815,9 @@ fn parse_revocation_reason(extensions_area: &[u8]) -> RevocationReason {
 ///
 /// Extracts the issuer's SPKI, then delegates to
 /// [`crate::crypto::verify::verify_signature_by_algid`] so RSASSA-PSS
-/// parameters are honoured.
+/// parameters are honoured and PQ parameters must be absent. The signed inner
+/// and outer signature AlgorithmIdentifiers must match, even if the parsed
+/// CRL was constructed or modified by the caller.
 pub fn verify_crl_signature(parsed_crl: &ParsedCrl, issuer: &Certificate) -> Result<(), LtvError> {
     verify_crl_signature_with_policy(
         parsed_crl,
@@ -820,6 +840,8 @@ pub fn verify_crl_signature_with_policy(
     policy: &crate::crypto::verify::SignaturePolicy,
 ) -> Result<(), LtvError> {
     use der::Encode;
+
+    check_crl_signature_algorithm(&parsed_crl.tbs_bytes, &parsed_crl.signature_algorithm)?;
 
     // The signing certificate must be authorised to sign CRLs before its key
     // is even considered: a certificate whose keyUsage excludes cRLSign (e.g.

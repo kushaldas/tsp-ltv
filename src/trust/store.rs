@@ -968,7 +968,7 @@ mod tests {
         use der::{Any, Encode};
         use rsa::pkcs1v15::SigningKey;
         use rsa::signature::Keypair;
-        use rsa::{Pkcs1v15Sign, RsaPrivateKey};
+        use rsa::Pkcs1v15Sign;
         use sha1::{Digest, Sha1};
         use sha2::Sha256;
         use spki::AlgorithmIdentifierOwned;
@@ -978,8 +978,7 @@ mod tests {
         use x509_cert::spki::SubjectPublicKeyInfoOwned;
         use x509_cert::time::Validity;
 
-        let mut rng = rand::thread_rng();
-        let key = RsaPrivateKey::new(&mut rng, 2048).expect("RSA keygen");
+        let key = crate::test_support::rsa_key(0);
         let signer = SigningKey::<Sha256>::new(key.clone());
         let spki =
             SubjectPublicKeyInfoOwned::from_key(signer.verifying_key()).expect("SPKI from key");
@@ -1091,15 +1090,13 @@ mod tests {
     /// the leaf). Returns `(store_with_root_anchor, chain)`.
     fn ca_leaf_chain(path_len: Option<u8>) -> (TrustStore, Vec<Certificate>) {
         use rsa::pkcs1v15::SigningKey;
-        use rsa::RsaPrivateKey;
         use sha2::Sha256;
         use x509_cert::builder::Profile;
         use x509_cert::name::Name;
 
-        let mut rng = rand::thread_rng();
-        let root_key = RsaPrivateKey::new(&mut rng, 2048).expect("root key");
-        let mid_key = RsaPrivateKey::new(&mut rng, 2048).expect("mid key");
-        let leaf_key = RsaPrivateKey::new(&mut rng, 2048).expect("leaf key");
+        let root_key = crate::test_support::rsa_key(0);
+        let mid_key = crate::test_support::rsa_key(1);
+        let leaf_key = crate::test_support::rsa_key(2);
 
         let root_signer = SigningKey::<Sha256>::new(root_key.clone());
         let mid_signer = SigningKey::<Sha256>::new(mid_key.clone());
@@ -1166,15 +1163,13 @@ mod tests {
     /// `find_all_issuers` path rather than the in-chain walk.
     fn anchor_only_chain(root_plen: Option<u8>) -> (TrustStore, Vec<Certificate>) {
         use rsa::pkcs1v15::SigningKey;
-        use rsa::RsaPrivateKey;
         use sha2::Sha256;
         use x509_cert::builder::Profile;
         use x509_cert::name::Name;
 
-        let mut rng = rand::thread_rng();
-        let root_key = RsaPrivateKey::new(&mut rng, 2048).expect("root key");
-        let mid_key = RsaPrivateKey::new(&mut rng, 2048).expect("mid key");
-        let leaf_key = RsaPrivateKey::new(&mut rng, 2048).expect("leaf key");
+        let root_key = crate::test_support::rsa_key(0);
+        let mid_key = crate::test_support::rsa_key(1);
+        let leaf_key = crate::test_support::rsa_key(2);
 
         let root_signer = SigningKey::<Sha256>::new(root_key.clone());
         let mid_signer = SigningKey::<Sha256>::new(mid_key.clone());
@@ -1248,14 +1243,12 @@ mod tests {
     /// anchor. Self-issued rollover CAs do not consume pathLenConstraint.
     fn self_issued_ca_below_anchor(root_plen: Option<u8>) -> (TrustStore, Vec<Certificate>) {
         use rsa::pkcs1v15::SigningKey;
-        use rsa::RsaPrivateKey;
         use sha2::Sha256;
         use x509_cert::builder::Profile;
         use x509_cert::name::Name;
 
-        let mut rng = rand::thread_rng();
-        let root_key = RsaPrivateKey::new(&mut rng, 2048).expect("root key");
-        let rollover_key = RsaPrivateKey::new(&mut rng, 2048).expect("rollover key");
+        let root_key = crate::test_support::rsa_key(0);
+        let rollover_key = crate::test_support::rsa_key(1);
 
         let root_signer = SigningKey::<Sha256>::new(root_key.clone());
 
@@ -1331,15 +1324,13 @@ mod tests {
         // signature over the leaf is valid. This check used to be gated behind
         // the `ltv` feature.
         use rsa::pkcs1v15::SigningKey;
-        use rsa::RsaPrivateKey;
         use sha2::Sha256;
         use x509_cert::builder::Profile;
         use x509_cert::name::Name;
 
-        let mut rng = rand::thread_rng();
-        let root_key = RsaPrivateKey::new(&mut rng, 2048).expect("root key");
-        let mid_key = RsaPrivateKey::new(&mut rng, 2048).expect("mid key");
-        let leaf_key = RsaPrivateKey::new(&mut rng, 2048).expect("leaf key");
+        let root_key = crate::test_support::rsa_key(0);
+        let mid_key = crate::test_support::rsa_key(1);
+        let leaf_key = crate::test_support::rsa_key(2);
 
         let root_signer = SigningKey::<Sha256>::new(root_key.clone());
         let mid_signer = SigningKey::<Sha256>::new(mid_key.clone());
@@ -1392,14 +1383,12 @@ mod tests {
         // an in-chain issuer/root. Leaving the root out of `chain` exercises the
         // find_all_issuers path.
         use rsa::pkcs1v15::SigningKey;
-        use rsa::RsaPrivateKey;
         use sha2::Sha256;
         use x509_cert::builder::Profile;
         use x509_cert::name::Name;
 
-        let mut rng = rand::thread_rng();
-        let root_key = RsaPrivateKey::new(&mut rng, 2048).expect("root key");
-        let leaf_key = RsaPrivateKey::new(&mut rng, 2048).expect("leaf key");
+        let root_key = crate::test_support::rsa_key(0);
+        let leaf_key = crate::test_support::rsa_key(2);
         let root_signer = SigningKey::<Sha256>::new(root_key.clone());
 
         let root_name = "CN=NonCA Anchor,O=tsp-ltv tests";
@@ -1487,8 +1476,7 @@ mod tests {
     fn test_verify_chain_rejects_unknown_critical_extension() {
         // B4/M3: a self-signed anchor that asserts a *critical* extension we do
         // not recognise must be rejected (RFC 5280 §4.2 MUST-reject).
-        let mut rng = rand::thread_rng();
-        let key = rsa::RsaPrivateKey::new(&mut rng, 2048).unwrap();
+        let key = crate::test_support::rsa_key(0);
         // OID 1.2.3.4.5 is not an extension we process. Mark it critical.
         let root = root_with_extensions(
             "CN=Critical Ext Root,O=tsp-ltv tests",
@@ -1513,8 +1501,7 @@ mod tests {
     fn test_verify_chain_allows_unknown_noncritical_extension() {
         // The same unknown extension marked *non-critical* must NOT cause
         // rejection (guards against over-rejection).
-        let mut rng = rand::thread_rng();
-        let key = rsa::RsaPrivateKey::new(&mut rng, 2048).unwrap();
+        let key = crate::test_support::rsa_key(0);
         let root = root_with_extensions(
             "CN=NonCritical Ext Root,O=tsp-ltv tests",
             &key,
@@ -1538,8 +1525,7 @@ mod tests {
         // (RFC 5280 §4.2 — fail closed). A critical extendedKeyUsage, by
         // contrast, IS processed (tsp requires id-kp-timeStamping) and must
         // still be accepted.
-        let mut rng = rand::thread_rng();
-        let key = rsa::RsaPrivateKey::new(&mut rng, 2048).unwrap();
+        let key = crate::test_support::rsa_key(0);
 
         // 2.5.29.17 subjectAltName, marked critical -> rejected without ltv.
         let san_root = root_with_extensions(
@@ -1577,13 +1563,11 @@ mod tests {
     #[cfg(feature = "ltv")]
     fn leaf_and_root(leaf_profile: x509_cert::builder::Profile) -> (TrustStore, Vec<Certificate>) {
         use rsa::pkcs1v15::SigningKey;
-        use rsa::RsaPrivateKey;
         use sha2::Sha256;
         use x509_cert::builder::Profile;
 
-        let mut rng = rand::thread_rng();
-        let root_key = RsaPrivateKey::new(&mut rng, 2048).unwrap();
-        let leaf_key = RsaPrivateKey::new(&mut rng, 2048).unwrap();
+        let root_key = crate::test_support::rsa_key(0);
+        let leaf_key = crate::test_support::rsa_key(2);
         let root_signer = SigningKey::<Sha256>::new(root_key.clone());
 
         let root = issue_cert(
@@ -1669,7 +1653,6 @@ mod tests {
         use crate::ltv::CertRole;
         use rsa::pkcs1v15::SigningKey;
         use rsa::signature::Keypair;
-        use rsa::RsaPrivateKey;
         use sha2::Sha256;
         use x509_cert::builder::{Builder, CertificateBuilder, Profile};
         use x509_cert::ext::pkix::ExtendedKeyUsage;
@@ -1678,9 +1661,8 @@ mod tests {
         use x509_cert::spki::SubjectPublicKeyInfoOwned;
         use x509_cert::time::Validity;
 
-        let mut rng = rand::thread_rng();
-        let root_key = RsaPrivateKey::new(&mut rng, 2048).unwrap();
-        let leaf_key = RsaPrivateKey::new(&mut rng, 2048).unwrap();
+        let root_key = crate::test_support::rsa_key(0);
+        let leaf_key = crate::test_support::rsa_key(2);
         let root_signer = SigningKey::<Sha256>::new(root_key.clone());
 
         let root_name = "CN=TSA Purpose Root,O=tsp-ltv tests";
@@ -1754,13 +1736,11 @@ mod tests {
         use der::asn1::BitString;
         use rsa::pkcs1v15::SigningKey;
         use rsa::signature::{SignatureEncoding, Signer};
-        use rsa::RsaPrivateKey;
         use sha2::Sha256;
         use x509_cert::builder::Profile;
 
-        let mut rng = rand::thread_rng();
-        let root_key = RsaPrivateKey::new(&mut rng, 2048).unwrap();
-        let leaf_key = RsaPrivateKey::new(&mut rng, 2048).unwrap();
+        let root_key = crate::test_support::rsa_key(0);
+        let leaf_key = crate::test_support::rsa_key(2);
         let root_signer = SigningKey::<Sha256>::new(root_key.clone());
 
         // Root with a critical nameConstraints extension.
@@ -1855,13 +1835,11 @@ mod tests {
         use der::asn1::BitString;
         use rsa::pkcs1v15::SigningKey;
         use rsa::signature::{SignatureEncoding, Signer};
-        use rsa::RsaPrivateKey;
         use sha2::Sha256;
         use x509_cert::builder::Profile;
 
-        let mut rng = rand::thread_rng();
-        let root_key = RsaPrivateKey::new(&mut rng, 2048).unwrap();
-        let leaf_key = RsaPrivateKey::new(&mut rng, 2048).unwrap();
+        let root_key = crate::test_support::rsa_key(0);
+        let leaf_key = crate::test_support::rsa_key(2);
         let root_signer = SigningKey::<Sha256>::new(root_key.clone());
 
         // permittedSubtrees [0] with a single [6] uniformResourceIdentifier base.

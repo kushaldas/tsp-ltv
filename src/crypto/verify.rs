@@ -390,6 +390,11 @@ pub fn verify_signature_by_oid_with_policy(
         )));
     }
 
+    #[cfg(feature = "post-quantum")]
+    if let Some(algorithm) = pq_signature_algorithm(sig_alg_oid) {
+        return verify_pq_signature(tbs_bytes, signature_bytes, spki_der, sig_alg_oid, algorithm);
+    }
+
     // --- Legacy RSA algorithms (only reachable under allow_legacy) ---
     if *sig_alg_oid == OID_MD5_WITH_RSA {
         verify_legacy_md5_rsa(tbs_bytes, signature_bytes, spki_der)
@@ -511,6 +516,65 @@ pub fn verify_signature_by_oid_with_policy(
     }
 }
 
+/// Map only the pure parameter sets supported for certificate and CRL signatures.
+#[cfg(feature = "post-quantum")]
+fn pq_signature_algorithm(
+    oid: &const_oid::ObjectIdentifier,
+) -> Option<kryptering::SignatureAlgorithm> {
+    use kryptering::{MlDsaVariant as M, SignatureAlgorithm as S, SlhDsaVariant as H};
+    match oid.to_string().as_str() {
+        "2.16.840.1.101.3.4.3.17" => Some(S::MlDsa(M::MlDsa44)),
+        "2.16.840.1.101.3.4.3.18" => Some(S::MlDsa(M::MlDsa65)),
+        "2.16.840.1.101.3.4.3.19" => Some(S::MlDsa(M::MlDsa87)),
+        "2.16.840.1.101.3.4.3.20" => Some(S::SlhDsa(H::Sha2_128s)),
+        "2.16.840.1.101.3.4.3.21" => Some(S::SlhDsa(H::Sha2_128f)),
+        "2.16.840.1.101.3.4.3.22" => Some(S::SlhDsa(H::Sha2_192s)),
+        "2.16.840.1.101.3.4.3.23" => Some(S::SlhDsa(H::Sha2_192f)),
+        "2.16.840.1.101.3.4.3.24" => Some(S::SlhDsa(H::Sha2_256s)),
+        "2.16.840.1.101.3.4.3.25" => Some(S::SlhDsa(H::Sha2_256f)),
+        _ => None,
+    }
+}
+
+/// Bind the signature parameter set to the issuer SPKI and forbid parameters
+/// (including NULL), as required by RFC 9881 and RFC 9909.
+#[cfg(feature = "post-quantum")]
+fn verify_pq_signature(
+    tbs: &[u8],
+    signature: &[u8],
+    spki_der: &[u8],
+    oid: &const_oid::ObjectIdentifier,
+    algorithm: kryptering::SignatureAlgorithm,
+) -> Result<(), TrustError> {
+    use der::Decode;
+    let spki = spki::SubjectPublicKeyInfoOwned::from_der(spki_der)
+        .map_err(|e| TrustError::SignatureVerification(format!("invalid PQ SPKI: {e}")))?;
+    if spki.algorithm.oid != *oid || spki.algorithm.parameters.is_some() {
+        return Err(TrustError::SignatureVerification(
+            "PQ issuer algorithm must match the signature parameter set and have absent parameters"
+                .into(),
+        ));
+    }
+    let pq = match algorithm {
+        kryptering::SignatureAlgorithm::MlDsa(v) => kryptering::PqAlgorithm::MlDsa(v),
+        kryptering::SignatureAlgorithm::SlhDsa(v) => kryptering::PqAlgorithm::SlhDsa(v),
+        _ => unreachable!("only PQ mappings call this function"),
+    };
+    let key = kryptering::SoftwareKey::from_post_quantum_der(pq, None, spki_der)
+        .map_err(map_backend_error)?;
+    let verifier = kryptering::SoftwareVerifier::new(algorithm, key).map_err(map_backend_error)?;
+    if verifier
+        .verify_der_signature(tbs, signature)
+        .map_err(map_backend_error)?
+    {
+        Ok(())
+    } else {
+        Err(TrustError::SignatureVerification(
+            "invalid PQ signature".into(),
+        ))
+    }
+}
+
 /// Verify a signature given the full signature `AlgorithmIdentifier`.
 ///
 /// This is the parameter-aware entry point and should be preferred over
@@ -546,6 +610,12 @@ pub fn verify_signature_by_algid_with_policy(
     sig_alg: &spki::AlgorithmIdentifierOwned,
     policy: &SignaturePolicy,
 ) -> Result<(), TrustError> {
+    #[cfg(feature = "post-quantum")]
+    if pq_signature_algorithm(&sig_alg.oid).is_some() && sig_alg.parameters.is_some() {
+        return Err(TrustError::SignatureVerification(
+            "PQ signature algorithm parameters must be absent".into(),
+        ));
+    }
     if sig_alg.oid == OID_RSASSA_PSS {
         verify_rsa_pss_signature_strict(
             tbs_bytes,
@@ -727,6 +797,19 @@ pub fn verify_certificate_signature_with_policy(
     policy: &SignaturePolicy,
 ) -> Result<(), TrustError> {
     use der::Encode;
+
+    #[cfg(feature = "post-quantum")]
+    for certificate in [cert, issuer] {
+        let algorithm = &certificate
+            .tbs_certificate
+            .subject_public_key_info
+            .algorithm;
+        if pq_signature_algorithm(&algorithm.oid).is_some() && algorithm.parameters.is_some() {
+            return Err(TrustError::SignatureVerification(
+                "PQ certificate SPKI parameters must be absent".into(),
+            ));
+        }
+    }
 
     // RFC 5280 §4.1.1.2: the outer `signatureAlgorithm` field MUST contain the
     // same algorithm identifier as the `signature` field inside the (signed)
@@ -1060,7 +1143,7 @@ mod tests {
         use rsa::signature::{RandomizedSigner, SignatureEncoding};
         use sha2::Sha256;
 
-        let key = rsa::RsaPrivateKey::new(&mut rand::thread_rng(), 2048).unwrap();
+        let key = crate::test_support::rsa_key(0);
         let spki_der = rsa::RsaPublicKey::from(&key)
             .to_public_key_der()
             .unwrap()

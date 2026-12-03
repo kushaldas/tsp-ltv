@@ -1,8 +1,21 @@
 # Changelog
 
-## 0.7.0 [Unreleased]
+## 0.7.0 [2026-12-03]
+
+### Added
+
+- Add opt-in `post-quantum` certificate and CRL verification for ML-DSA-44/65/87
+  and SLH-DSA/SHA-2 128s/128f/192s/192f/256s/256f through Kryptering 0.7.1.
+- Require exact signature/SPKI parameter sets, absent AlgorithmIdentifier
+  parameters, and pure signatures with empty contexts. Existing trust-chain,
+  validity, CA constraints, and revocation enforcement remain in place.
+- Add public fixtures and root/intermediate/leaf/CRL and mixed-chain tests.
 
 ### Security
+
+- Preserve CMS timestamp signature parameters during verification and compare
+  signed inner and outer CRL AlgorithmIdentifiers, rejecting prohibited PQ
+  parameters in either location.
 
 - Update `curve25519-dalek` to 5.1.0 (RUSTSEC-2026-0620, scalar multiplication
   arithmetic bug in the AVX-512 backend). It is pulled in through Kryptering's
@@ -11,6 +24,10 @@
   on nested `blob:` URLs).
 
 ### Changed
+
+- Run CI provider, lint, configuration, and FIPS checks in parallel jobs.
+  Reuse generated PQ verification fixtures and distinct RSA test keys to avoid
+  repeated signing and key generation in ordinary debug tests.
 
 - **Breaking:** replace `chrono` with `jiff` (RUSTSEC-2026-0543: `chrono` is
   unmaintained). Instants are now `jiff::Timestamp` and durations

@@ -10,77 +10,211 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  test:
+  changes:
+    name: Classify changes
     runs-on: ubuntu-latest
-
+    outputs:
+      run_ci: ${{ steps.filter.outputs.run_ci }}
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@v4
         with:
-          components: rustfmt, clippy
+          fetch-depth: 0
+      - name: Decide whether full CI is needed
+        id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          python3 - <<'PYTHON'
+          import os
+          import subprocess
 
+          event = os.environ["EVENT_NAME"]
+          base = os.environ["BASE_SHA"]
+          head = os.environ["HEAD_SHA"]
+          run_ci = True
+          # Manual runs, initial pushes, and unavailable history run full CI.
+          if event in ("push", "pull_request") and base and set(base) != {"0"}:
+              separator = "..." if event == "pull_request" else ".."
+              try:
+                  changed = subprocess.check_output([
+                      "git", "diff", "--name-only", "--no-renames", "-z",
+                      f"{base}{separator}{head}", "--",
+                  ])
+                  paths = [path for path in changed.split(b"\0") if path]
+                  run_ci = any(
+                      path not in (b"README.md", b"CHANGELOG.md")
+                      and not path.startswith(b"docs/")
+                      for path in paths
+                  )
+              except subprocess.CalledProcessError:
+                  print("Unable to compare changes; running full CI")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write(f"run_ci={str(run_ci).lower()}\n")
+          print("Full CI required" if run_ci else "Documentation-only change; skipping full CI")
+          PYTHON
+
+  format:
+    needs: changes
+    if: needs.changes.outputs.run_ci == 'true'
+    name: Formatting
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - run: cargo fmt --all -- --check
+
+  clippy:
+    needs: changes
+    if: needs.changes.outputs.run_ci == 'true'
+    name: Clippy (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: default
+            args: ''
+          - name: post-quantum
+            args: --features post-quantum
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: clippy-${{ matrix.name }}
+      - run: cargo clippy --locked --tests ${{ matrix.args }} -- -D warnings
+
+  tests:
+    needs: changes
+    if: needs.changes.outputs.run_ci == 'true'
+    name: Tests (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: default
+            args: ''
+            native: false
+          - name: post-quantum
+            args: --features post-quantum
+            native: false
+          - name: document-only
+            args: --no-default-features --features rustcrypto,legacy-algorithms
+            native: false
+          - name: aws-lc
+            args: --no-default-features --features tsp,ltv,blocking,aws-lc,tls-aws-lc,legacy-algorithms
+            native: true
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
       - name: Install AWS-LC native build dependencies
+        if: matrix.native
         run: |
           sudo apt-get update
           sudo apt-get install --yes build-essential cmake clang libclang-dev perl pkg-config
-
-      - name: Cache cargo registry
-        uses: actions/cache@v4
+      - uses: Swatinem/rust-cache@v2
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.toml', '**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-
+          key: tests-${{ matrix.name }}
+      # cargo test builds the library too; a preceding cargo build is redundant.
+      # PQ tests verify committed fixtures and run each parameter set separately.
+      - run: cargo test --locked ${{ matrix.args }}
 
-      - name: Check formatting
-        run: cargo fmt --all -- --check
-
-      - name: Build (default RustCrypto + ring TLS)
-        run: cargo build --locked
-
-      - name: Clippy (default RustCrypto + ring TLS)
-        run: cargo clippy --locked --tests -- -D warnings
-
-      - name: Run tests (default RustCrypto + ring TLS)
-        run: cargo test --locked
-
-      - name: Test document-only RustCrypto
-        run: cargo test --locked --no-default-features --features rustcrypto,legacy-algorithms
-
-      - name: Test AWS-LC + AWS-LC TLS
-        run: cargo test --locked --no-default-features --features tsp,ltv,blocking,aws-lc,tls-aws-lc,legacy-algorithms
-
+  provider-isolation:
+    needs: changes
+    if: needs.changes.outputs.run_ci == 'true'
+    name: AWS-LC dependency isolation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: provider-isolation
       - name: AWS-LC excludes RustCrypto primitives
         run: |
-          cargo tree --no-default-features --features tsp,ltv,blocking,aws-lc,tls-aws-lc,legacy-algorithms -e normal --prefix none > /tmp/tsp-ltv-aws-tree.txt
+          cargo tree --locked --no-default-features --features tsp,ltv,blocking,aws-lc,tls-aws-lc,legacy-algorithms -e normal --prefix none > /tmp/tsp-ltv-aws-tree.txt
           forbidden='^(rsa|dsa|ecdsa|p256|p384|p521|ed25519-dalek|x25519-dalek|aes|aes-gcm|cbc|des|sha1|sha2|sha3|hmac|ml-dsa|slh-dsa|ml-kem) v'
-          if rg "$forbidden" /tmp/tsp-ltv-aws-tree.txt; then
+          if grep -E "$forbidden" /tmp/tsp-ltv-aws-tree.txt; then
             echo "::error::AWS-LC build includes a RustCrypto primitive implementation"
             exit 1
+          else
+            # Only exit 1 means no matches; search errors must fail the job.
+            grep_status=$?
+            test "$grep_status" -eq 1
           fi
 
-      - name: Invalid combinations fail
+  invalid-features:
+    needs: changes
+    if: needs.changes.outputs.run_ci == 'true'
+    name: Reject invalid features (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: no-document-provider
+            error: select exactly one document provider
+            args: ''
+            native: false
+            fips: false
+          - name: two-document-providers
+            error: document provider features are mutually exclusive
+            args: --features rustcrypto,aws-lc
+            native: true
+            fips: false
+          - name: no-tls-provider
+            error: networking requires exactly one TLS provider
+            args: --features tsp,rustcrypto
+            native: false
+            fips: false
+          - name: fips-rustcrypto
+            error: fips cannot be combined with the RustCrypto document provider
+            args: --features rustcrypto,fips
+            native: true
+            fips: true
+          - name: fips-ring
+            error: fips cannot be combined with the ring TLS provider
+            args: --features tsp,fips,tls-ring
+            native: true
+            fips: true
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install AWS-LC native build dependencies
+        if: matrix.native
         run: |
-          if cargo check --no-default-features; then
-            echo "missing document provider unexpectedly compiled" >&2
+          sudo apt-get update
+          sudo apt-get install --yes build-essential cmake clang libclang-dev perl pkg-config
+      - uses: actions/setup-go@v6
+        if: matrix.fips
+        with:
+          go-version: stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: invalid-${{ matrix.name }}
+      - name: Invalid combination must fail
+        env:
+          EXPECTED_ERROR: ${{ matrix.error }}
+        run: |
+          if cargo check --locked --no-default-features ${{ matrix.args }} > /tmp/invalid-features.log 2>&1; then
+            cat /tmp/invalid-features.log
+            echo "::error::Invalid feature combination unexpectedly compiled"
             exit 1
           fi
-          if cargo check --no-default-features --features rustcrypto,aws-lc; then
-            echo "multiple document providers unexpectedly compiled" >&2
-            exit 1
-          fi
-          if cargo check --no-default-features --features tsp,rustcrypto; then
-            echo "networking without TLS provider unexpectedly compiled" >&2
-            exit 1
-          fi
+          cat /tmp/invalid-features.log
+          # A download or native build error must not count as policy enforcement.
+          grep -F -- "$EXPECTED_ERROR" /tmp/invalid-features.log
 
   msrv:
+    needs: changes
+    if: needs.changes.outputs.run_ci == 'true'
     name: Rust 1.88 MSRV
     runs-on: ubuntu-latest
     steps:
@@ -88,14 +222,20 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: 1.88.0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: msrv
       - run: cargo check --locked
 
   fips:
-    name: FIPS (AWS-LC, ${{ matrix.runner }})
+    needs: changes
+    if: needs.changes.outputs.run_ci == 'true'
+    name: FIPS (${{ matrix.runner }}, ${{ matrix.test }})
     strategy:
       fail-fast: false
       matrix:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        test: [fips_initialization, fips_attestation]
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
@@ -108,17 +248,35 @@ jobs:
         with:
           go-version: stable
       - uses: Swatinem/rust-cache@v2
-      - name: Verify FIPS initialization policy
-        run: cargo test --locked --no-default-features --features tsp,ltv,blocking,legacy-algorithms,fips,tls-aws-lc --test fips_initialization
-      - name: Attest digest and HTTPS provider use
-        run: cargo test --locked --no-default-features --features tsp,ltv,blocking,legacy-algorithms,fips,tls-aws-lc --test fips_attestation
-      - name: Invalid FIPS provider combinations fail closed
+        with:
+          key: fips-${{ matrix.test }}
+      # Separate processes are essential: initialization changes global state.
+      - run: cargo test --locked --no-default-features --features tsp,ltv,blocking,legacy-algorithms,fips,tls-aws-lc --test ${{ matrix.test }}
+
+  # Always report the required status, including for documentation-only changes.
+  # Skipped jobs are accepted only after the filter confirms full CI is unnecessary.
+  test:
+    if: always()
+    needs: [changes, format, clippy, tests, provider-isolation, invalid-features, msrv, fips]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every CI job to pass
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          RUN_CI: ${{ needs.changes.outputs.run_ci }}
         run: |
-          if cargo check --locked --no-default-features --features rustcrypto,fips; then
-            echo "::error::FIPS unexpectedly compiled with RustCrypto document crypto"
+          if [ "$CHANGES_RESULT" != success ]; then
+            echo "::error::Change classification did not succeed"
             exit 1
           fi
-          if cargo check --locked --no-default-features --features tsp,fips,tls-ring; then
-            echo "::error::FIPS networking unexpectedly compiled with ring TLS"
+          for result in $RESULTS; do
+            if [ "$result" = success ]; then
+              continue
+            fi
+            if [ "$RUN_CI" = false ] && [ "$result" = skipped ]; then
+              continue
+            fi
+            echo "::error::A required CI job did not succeed: $result"
             exit 1
-          fi
+          done
