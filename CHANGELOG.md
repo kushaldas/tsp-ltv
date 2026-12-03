@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.0 [Unreleased]
 
 ### Security
 
@@ -9,6 +9,31 @@
   `ed25519-dalek` and `x25519-dalek`; this is a lockfile-only change.
 - Update `url` to 2.5.9 (RUSTSEC-2026-0592, stack overflow in `Url::origin()`
   on nested `blob:` URLs).
+
+### Changed
+
+- **Breaking:** replace `chrono` with `jiff` (RUSTSEC-2026-0543: `chrono` is
+  unmaintained). Instants are now `jiff::Timestamp` and durations
+  `jiff::SignedDuration`. This changes the public types of:
+  - `der_utils::parse_generalized_time`, `parse_utc_time` and `parse_x509_time`
+    (return `Result<jiff::Timestamp, String>`);
+  - the timestamp fields of `RevokedEntry`, `ParsedCrl`, `SingleResponse`,
+    `ParsedBasicOcspResponse` and `CertStatus::Revoked`, and the `checked_at` /
+    `revocation_time` fields of `ValidationStatus`;
+  - the `validation_time: Option<...>` parameters of the CRL, OCSP and combined
+    revocation checks;
+  - `clock_skew` and `max_age_without_next_update` in `CrlFreshness` and
+    `OcspFreshness` (now `jiff::SignedDuration`).
+
+  DER parsing and every validity comparison are unchanged. `Timestamp` ends at
+  9999-12-30T22:00:00Z, so RFC 5280's `99991231235959Z` ("no well-defined
+  expiration") is mapped to the last representable instant and any other later
+  DER time is rejected with an error. Instants in messages print as RFC 3339
+  (`2026-06-01T12:03:07Z`) and durations as `PT24H`. `chrono` and its platform
+  dependencies (`iana-time-zone`, `windows-*`) leave the dependency tree. See
+  `docs/migrating-chrono-to-jiff.md` for a conversion table and the overflow,
+  range and message-text differences, and `docs/adr/0016-replace-chrono-with-jiff.md`
+  for the decision.
 
 ## 0.6.1 [2026-11-09]
 

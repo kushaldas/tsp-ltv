@@ -1,6 +1,6 @@
 [package]
 name = "tsp-ltv"
-version = "0.6.1"
+version = "0.7.0"
 edition = "2021"
 rust-version = "1.88"
 # MSRV-aware resolver: `cargo update` stays within rust-version (needs cargo 1.84+).
@@ -72,10 +72,9 @@ base64 = "0.22"
 log = "0.4"
 
 # Time
-chrono = { version = "0.4", default-features = false, features = [
-  "std",
-  "clock",
-] }
+# jiff 1.0 declares rust-version 1.85, below ours. The requirement floats, and the
+# MSRV CI job checks only the locked version, so recheck after a jiff 1.x update.
+jiff = { version = "1", default-features = false, features = ["std"] }
 
 # HTTP client — optional (TSA, OCSP, CRL fetching)
 reqwest = { version = "0.12", default-features = false, features = [

@@ -307,15 +307,93 @@ pub fn integer_bodies_equal(a: &[u8], b: &[u8]) -> bool {
     parse_integer_body(a) == parse_integer_body(b)
 }
 
-/// Parse a DER-encoded GeneralizedTime body (no tag/length) to a chrono DateTime.
+/// Build a UTC instant from calendar fields, rejecting out-of-range values
+/// (including a leap second, which DER time types do not allow here).
+///
+/// `jiff::Timestamp` stops at 9999-12-30T22:00:00.999999999Z, but DER allows any
+/// four-digit year, and RFC 5280 section 4.1.2.5 uses `99991231235959Z` for a
+/// certificate with no well-defined expiration. That one value is mapped to
+/// `Timestamp::MAX`, which keeps `chrono`'s behavior (a far-future instant). Any
+/// other time past the last representable instant is an error rather than being
+/// clamped, so distinct instants never collapse into one (a CRL window whose end
+/// precedes its start is still seen as malformed).
+fn utc_from_parts(
+    year: i32,
+    month: u32,
+    day: u32,
+    hour: u32,
+    min: u32,
+    sec: u32,
+) -> Result<jiff::Timestamp, String> {
+    let field = |v: u32| i8::try_from(v).ok();
+    let civil = i16::try_from(year)
+        .ok()
+        .zip(field(month))
+        .zip(field(day))
+        .and_then(|((y, mo), d)| {
+            let h = field(hour)?;
+            let mi = field(min)?;
+            let se = field(sec)?;
+            jiff::civil::DateTime::new(y, mo, d, h, mi, se, 0).ok()
+        })
+        .ok_or_else(|| format!("invalid date or time: {year}-{month}-{day} {hour}:{min}:{sec}"))?;
+    match jiff::tz::Offset::UTC.to_timestamp(civil) {
+        Ok(ts) => Ok(ts),
+        Err(_) if (year, month, day, hour, min, sec) == (9999, 12, 31, 23, 59, 59) => {
+            Ok(jiff::Timestamp::MAX)
+        }
+        Err(e) => Err(format!(
+            "date out of range: {year}-{month}-{day} {hour}:{min}:{sec} ({e})"
+        )),
+    }
+}
+
+/// Add a duration to an instant, clamping to the representable range instead of
+/// panicking.
+///
+/// `jiff::Timestamp` covers years -9999 to 9999, narrower than `chrono`, and its
+/// `+` panics on overflow. A DER time near the end of year 9999 plus a clock-skew
+/// allowance can leave the range. The freshness comparisons only need "later than
+/// anything we could hold" or "earlier than anything we could hold", which the
+/// clamped value gives. This matches `chrono`, where such a sum was simply a very
+/// distant instant.
+pub(crate) fn saturating_add(ts: jiff::Timestamp, d: jiff::SignedDuration) -> jiff::Timestamp {
+    ts.checked_add(d).unwrap_or(if d.is_negative() {
+        jiff::Timestamp::MIN
+    } else {
+        jiff::Timestamp::MAX
+    })
+}
+
+/// Convert a `der::DateTime` (as found in certificate validity periods) to a
+/// UTC instant.
+pub(crate) fn der_datetime_to_utc(dt: &der::DateTime) -> Result<jiff::Timestamp, String> {
+    utc_from_parts(
+        i32::from(dt.year()),
+        u32::from(dt.month()),
+        u32::from(dt.day()),
+        u32::from(dt.hour()),
+        u32::from(dt.minutes()),
+        u32::from(dt.seconds()),
+    )
+}
+
+/// Parse a DER-encoded GeneralizedTime body (no tag/length) to a [`jiff::Timestamp`].
 ///
 /// Format: `YYYYMMDDHHMMSSZ` or `YYYYMMDDHHMMSS.fracZ`
+///
+/// # Range
+///
+/// A [`jiff::Timestamp`] ends at 9999-12-30T22:00:00.999999999Z. The RFC 5280
+/// section 4.1.2.5 value `99991231235959Z` ("no well-defined expiration") is
+/// mapped to that last instant. Any other time past it is an `Err`, as is an
+/// out-of-range field or a leap second (`:60`).
 ///
 /// # Panic safety
 ///
 /// The string is checked to be ASCII before any indexing on the `&str`, so a
 /// multi-byte UTF-8 character cannot cause a mid-character slice panic.
-pub fn parse_generalized_time(body: &[u8]) -> Result<chrono::DateTime<chrono::Utc>, String> {
+pub fn parse_generalized_time(body: &[u8]) -> Result<jiff::Timestamp, String> {
     let s =
         std::str::from_utf8(body).map_err(|e| format!("GeneralizedTime: invalid UTF-8: {e}"))?;
 
@@ -344,24 +422,23 @@ pub fn parse_generalized_time(body: &[u8]) -> Result<chrono::DateTime<chrono::Ut
     let min: u32 = s[10..12].parse().map_err(|e| format!("minute: {e}"))?;
     let sec: u32 = s[12..14].parse().map_err(|e| format!("second: {e}"))?;
 
-    use chrono::{NaiveDate, NaiveDateTime, NaiveTime, TimeZone};
-    let date = NaiveDate::from_ymd_opt(year, month, day)
-        .ok_or_else(|| format!("invalid date: {year}-{month}-{day}"))?;
-    let time = NaiveTime::from_hms_opt(hour, min, sec)
-        .ok_or_else(|| format!("invalid time: {hour}:{min}:{sec}"))?;
-    let dt = NaiveDateTime::new(date, time);
-    Ok(chrono::Utc.from_utc_datetime(&dt))
+    utc_from_parts(year, month, day, hour, min, sec)
 }
 
-/// Parse a DER-encoded UTCTime body (no tag/length) to a chrono DateTime.
+/// Parse a DER-encoded UTCTime body (no tag/length) to a [`jiff::Timestamp`].
 ///
-/// Format: `YYMMDDHHMMSSZ`
+/// Format: `YYMMDDHHMMSSZ`. Years 00-49 mean 2000-2049 and 50-99 mean 1950-1999
+/// (RFC 5280 section 4.1.2.5.1), so the range limit below does not apply.
+///
+/// # Range
+///
+/// Out-of-range fields and a leap second (`:60`) are an `Err`.
 ///
 /// # Panic safety
 ///
 /// The string is checked to be ASCII before any indexing on the `&str`, so a
 /// multi-byte UTF-8 character cannot cause a mid-character slice panic.
-pub fn parse_utc_time(body: &[u8]) -> Result<chrono::DateTime<chrono::Utc>, String> {
+pub fn parse_utc_time(body: &[u8]) -> Result<jiff::Timestamp, String> {
     let s = std::str::from_utf8(body).map_err(|e| format!("UTCTime: invalid UTF-8: {e}"))?;
 
     if !s.is_ascii() {
@@ -383,18 +460,14 @@ pub fn parse_utc_time(body: &[u8]) -> Result<chrono::DateTime<chrono::Utc>, Stri
     let min: u32 = s[8..10].parse().map_err(|e| format!("minute: {e}"))?;
     let sec: u32 = s[10..12].parse().map_err(|e| format!("second: {e}"))?;
 
-    use chrono::{NaiveDate, NaiveDateTime, NaiveTime, TimeZone};
-    let date = NaiveDate::from_ymd_opt(year, month, day)
-        .ok_or_else(|| format!("invalid date: {year}-{month}-{day}"))?;
-    let time = NaiveTime::from_hms_opt(hour, min, sec)
-        .ok_or_else(|| format!("invalid time: {hour}:{min}:{sec}"))?;
-    let dt = NaiveDateTime::new(date, time);
-    Ok(chrono::Utc.from_utc_datetime(&dt))
+    utc_from_parts(year, month, day, hour, min, sec)
 }
 
 /// Parse a time value that could be either UTCTime (tag 0x17) or
 /// GeneralizedTime (tag 0x18).
-pub fn parse_x509_time(tag: u8, body: &[u8]) -> Result<chrono::DateTime<chrono::Utc>, String> {
+///
+/// See [`parse_generalized_time`] for the range limit at the end of year 9999.
+pub fn parse_x509_time(tag: u8, body: &[u8]) -> Result<jiff::Timestamp, String> {
     match tag {
         0x17 => parse_utc_time(body),
         0x18 => parse_generalized_time(body),
@@ -575,33 +648,123 @@ mod tests {
     }
 
     #[test]
+    fn test_time_parsers_reject_out_of_range_fields() {
+        for bad in [
+            b"20261301000000Z".as_slice(), // month 13
+            b"20260230000000Z".as_slice(), // February 30
+            b"20260001000000Z".as_slice(), // month 0
+            b"20260600000000Z".as_slice(), // day 0
+            b"20260601240000Z".as_slice(), // hour 24
+            b"20260601126000Z".as_slice(), // minute 60
+            b"20260601235960Z".as_slice(), // leap second
+        ] {
+            assert!(
+                parse_generalized_time(bad).is_err(),
+                "GeneralizedTime must reject {}",
+                String::from_utf8_lossy(bad)
+            );
+        }
+        for bad in [
+            b"261301000000Z".as_slice(),
+            b"260230000000Z".as_slice(),
+            b"260601240000Z".as_slice(),
+            b"260601235960Z".as_slice(),
+        ] {
+            assert!(
+                parse_utc_time(bad).is_err(),
+                "UTCTime must reject {}",
+                String::from_utf8_lossy(bad)
+            );
+        }
+    }
+
+    #[test]
+    fn test_der_datetime_to_utc() {
+        let dt = der::DateTime::new(2026, 6, 1, 12, 3, 7).unwrap();
+        assert_eq!(
+            der_datetime_to_utc(&dt).unwrap().to_string(),
+            "2026-06-01T12:03:07Z"
+        );
+
+        // RFC 5280's "no expiration" value is past `Timestamp::MAX` and maps to
+        // it; other times past the last instant are errors.
+        let last = der::DateTime::new(9999, 12, 31, 23, 59, 59).unwrap();
+        assert_eq!(der_datetime_to_utc(&last).unwrap(), jiff::Timestamp::MAX);
+        let after_max = der::DateTime::new(9999, 12, 31, 0, 0, 0).unwrap();
+        assert!(der_datetime_to_utc(&after_max).is_err());
+        let near_last = der::DateTime::new(9999, 12, 30, 22, 0, 0).unwrap();
+        assert_eq!(
+            der_datetime_to_utc(&near_last).unwrap().to_string(),
+            "9999-12-30T22:00:00Z"
+        );
+    }
+
+    #[test]
+    fn test_saturating_add_clamps_instead_of_panicking() {
+        let last = parse_generalized_time(b"99991230220000Z").unwrap();
+        assert_eq!(
+            saturating_add(last, jiff::SignedDuration::from_mins(5)),
+            jiff::Timestamp::MAX
+        );
+        assert_eq!(
+            saturating_add(jiff::Timestamp::MIN, jiff::SignedDuration::from_mins(-5)),
+            jiff::Timestamp::MIN
+        );
+        // A sub-second negative duration clamps to MIN, not MAX.
+        assert_eq!(
+            saturating_add(jiff::Timestamp::MIN, jiff::SignedDuration::new(0, -1)),
+            jiff::Timestamp::MIN
+        );
+        let mid = parse_generalized_time(b"20260601000000Z").unwrap();
+        assert_eq!(
+            saturating_add(mid, jiff::SignedDuration::from_hours(1)).to_string(),
+            "2026-06-01T01:00:00Z"
+        );
+    }
+
+    #[test]
+    fn test_year_9999_no_expiration_value_is_clamped_to_max() {
+        // RFC 5280 4.1.2.5: 99991231235959Z means "no well-defined expiration".
+        assert_eq!(
+            parse_generalized_time(b"99991231235959Z").unwrap(),
+            jiff::Timestamp::MAX
+        );
+        assert!(parse_generalized_time(b"99991230220000Z").is_ok());
+        // Any other time past the last instant is an error, not a clamp, so a CRL
+        // whose window ends before it starts is still seen as malformed.
+        assert!(parse_generalized_time(b"99991230220001Z").is_err());
+        assert!(parse_generalized_time(b"99991231000000Z").is_err());
+        assert!(parse_generalized_time(b"99991331000000Z").is_err());
+    }
+
+    #[test]
     fn test_parse_generalized_time() {
         let dt = parse_generalized_time(b"20260303120000Z").unwrap();
-        assert_eq!(dt.to_rfc3339(), "2026-03-03T12:00:00+00:00");
+        assert_eq!(dt.to_string(), "2026-03-03T12:00:00Z");
 
         // With fractional seconds
         let dt = parse_generalized_time(b"20260303120000.5Z").unwrap();
-        assert_eq!(dt.to_rfc3339(), "2026-03-03T12:00:00+00:00");
+        assert_eq!(dt.to_string(), "2026-03-03T12:00:00Z");
     }
 
     #[test]
     fn test_parse_utc_time() {
         // 26 → 2026
         let dt = parse_utc_time(b"260303120000Z").unwrap();
-        assert_eq!(dt.to_rfc3339(), "2026-03-03T12:00:00+00:00");
+        assert_eq!(dt.to_string(), "2026-03-03T12:00:00Z");
 
         // 99 → 1999
         let dt = parse_utc_time(b"990101000000Z").unwrap();
-        assert_eq!(dt.to_rfc3339(), "1999-01-01T00:00:00+00:00");
+        assert_eq!(dt.to_string(), "1999-01-01T00:00:00Z");
     }
 
     #[test]
     fn test_parse_x509_time() {
         let dt = parse_x509_time(0x17, b"260303120000Z").unwrap();
-        assert_eq!(dt.to_rfc3339(), "2026-03-03T12:00:00+00:00");
+        assert_eq!(dt.to_string(), "2026-03-03T12:00:00Z");
 
         let dt = parse_x509_time(0x18, b"20260303120000Z").unwrap();
-        assert_eq!(dt.to_rfc3339(), "2026-03-03T12:00:00+00:00");
+        assert_eq!(dt.to_string(), "2026-03-03T12:00:00Z");
 
         assert!(parse_x509_time(0x04, b"whatever").is_err());
     }
