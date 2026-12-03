@@ -169,7 +169,7 @@ mod tests {
         use der::{Any, Decode};
         use rsa::pkcs1v15::SigningKey;
         use rsa::signature::Keypair;
-        use rsa::{Pkcs1v15Sign, RsaPrivateKey};
+        use rsa::Pkcs1v15Sign;
         use sha1::{Digest, Sha1};
         use sha2::Sha256;
         use spki::AlgorithmIdentifierOwned;
@@ -179,12 +179,11 @@ mod tests {
         use x509_cert::spki::SubjectPublicKeyInfoOwned;
         use x509_cert::time::Validity;
 
-        let mut rng = rand::thread_rng();
         let validity =
             Validity::from_now(std::time::Duration::from_secs(3650 * 24 * 3600)).unwrap();
 
         // Self-signed SHA-256 issuer.
-        let issuer_key = RsaPrivateKey::new(&mut rng, 2048).unwrap();
+        let issuer_key = crate::test_support::rsa_key(0);
         let issuer_signer = SigningKey::<Sha256>::new(issuer_key.clone());
         let issuer_spki =
             SubjectPublicKeyInfoOwned::from_key(issuer_signer.verifying_key()).unwrap();
@@ -203,7 +202,7 @@ mod tests {
 
         // Leaf issued by the issuer; build a well-formed TBS with SHA-256, then
         // re-sign that TBS with the issuer key under SHA-1.
-        let leaf_key = RsaPrivateKey::new(&mut rng, 2048).unwrap();
+        let leaf_key = crate::test_support::rsa_key(2);
         let leaf_spki = SubjectPublicKeyInfoOwned::from_key(
             SigningKey::<Sha256>::new(leaf_key).verifying_key(),
         )

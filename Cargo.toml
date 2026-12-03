@@ -64,9 +64,6 @@ const-oid = { version = "0.9", features = ["db"] }
 # Error handling
 thiserror = "2"
 
-# Hex encoding
-hex = "0.4"
-
 # PEM / Base64
 pem-rfc7468 = "0.7"
 base64 = "0.22"
@@ -96,8 +93,7 @@ rcgen = "=0.13.2"
 # Keep rcgen's transitive time dependency on an audited Rust 1.88-compatible release.
 time = "=0.3.53"
 tempfile = "3"
-# Test-only: generate the TSA signing certificate/key at runtime instead of
-# committing a private key fixture into the repository.
+# Test-only: issue scenario-specific certificates with public fixture keys.
 x509-cert = { version = "0.2", features = ["pem", "builder"] }
 rand = "0.8"
 # Test fixture generation only. Production cryptography is provided solely by

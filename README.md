@@ -21,6 +21,9 @@ AlgorithmIdentifiers to match, including their parameters. Timestamp-token
 verification preserves the full CMS signature AlgorithmIdentifier and rejects
 prohibited PQ parameters, including NULL.
 
+See [tests and CI](docs/testing.md) for parallel jobs, fixture regeneration,
+and measured test timings.
+
 ## Features
 
 - **RFC 3161 timestamping** — TSA client and pool with failover, TimeStampReq/Resp

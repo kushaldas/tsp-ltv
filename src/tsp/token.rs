@@ -1632,9 +1632,9 @@ mod tests {
         load_key(INTERMEDIATE_KEY_PEM)
     }
 
-    /// A TSA signing identity (certificate + private key) generated at runtime,
-    /// so no private key is committed to the repository. The certificate carries
-    /// a critical id-kp-timeStamping EKU and is issued by the committed
+    /// A TSA signing identity using a public fixture key and a runtime certificate.
+    /// The certificate carries a critical id-kp-timeStamping EKU and is issued
+    /// by the committed
     /// intermediate CA, so it chains to the committed test root.
     struct TsaIdentity {
         cert: Certificate,
@@ -1654,9 +1654,8 @@ mod tests {
 
         static ID: OnceLock<TsaIdentity> = OnceLock::new();
         ID.get_or_init(|| {
-            // Generate the TSA keypair at runtime.
-            let mut rng = rand::thread_rng();
-            let tsa_key = RsaPrivateKey::new(&mut rng, 2048).expect("RSA keygen");
+            // Reuse a public test key; issue a fresh certificate below.
+            let tsa_key = crate::test_support::rsa_key(2);
             let tsa_signing = SigningKey::<Sha256>::new(tsa_key.clone());
             let spki = SubjectPublicKeyInfoOwned::from_key(tsa_signing.verifying_key())
                 .expect("SPKI from key");
@@ -2098,8 +2097,7 @@ mod tests {
         use x509_cert::spki::SubjectPublicKeyInfoOwned;
         use x509_cert::time::Validity;
 
-        let mut rng = rand::thread_rng();
-        let ca_key = RsaPrivateKey::new(&mut rng, 2048).expect("RSA keygen");
+        let ca_key = crate::test_support::rsa_key(0);
         let ca_signing = SigningKey::<Sha256>::new(ca_key.clone());
         let spki = SubjectPublicKeyInfoOwned::from_key(ca_signing.verifying_key()).expect("SPKI");
         let subject: Name = "CN=Rogue CA TSA,O=tsp-ltv tests".parse().unwrap();
@@ -2435,7 +2433,6 @@ mod tests {
         use x509_cert::spki::SubjectPublicKeyInfoOwned;
         use x509_cert::time::Validity;
 
-        let mut rng = rand::thread_rng();
         let validity =
             Validity::from_now(std::time::Duration::from_secs(3650 * 24 * 3600)).unwrap();
         let issuer_name: Name = "CN=Ambiguous Issuer,O=tsp-ltv tests".parse().unwrap();
@@ -2457,13 +2454,13 @@ mod tests {
         };
 
         // Real issuer and a decoy sharing the same subject but a different key.
-        let real_key = RsaPrivateKey::new(&mut rng, 2048).unwrap();
+        let real_key = crate::test_support::rsa_key(0);
         let real_issuer = self_signed(&issuer_name, &real_key, 0x01);
-        let decoy_key = RsaPrivateKey::new(&mut rng, 2048).unwrap();
+        let decoy_key = crate::test_support::rsa_key(1);
         let decoy = self_signed(&issuer_name, &decoy_key, 0x02);
 
         // Leaf issued by the real issuer, re-signed with SHA-1.
-        let leaf_key = RsaPrivateKey::new(&mut rng, 2048).unwrap();
+        let leaf_key = crate::test_support::rsa_key(2);
         let leaf_spki = SubjectPublicKeyInfoOwned::from_key(
             SigningKey::<Sha256>::new(leaf_key).verifying_key(),
         )

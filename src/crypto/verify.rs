@@ -1143,7 +1143,7 @@ mod tests {
         use rsa::signature::{RandomizedSigner, SignatureEncoding};
         use sha2::Sha256;
 
-        let key = rsa::RsaPrivateKey::new(&mut rand::thread_rng(), 2048).unwrap();
+        let key = crate::test_support::rsa_key(0);
         let spki_der = rsa::RsaPublicKey::from(&key)
             .to_public_key_der()
             .unwrap()

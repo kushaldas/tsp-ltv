@@ -25,6 +25,10 @@
 
 ### Changed
 
+- Run CI provider, lint, configuration, and FIPS checks in parallel jobs.
+  Reuse generated PQ verification fixtures and distinct RSA test keys to avoid
+  repeated signing and key generation in ordinary debug tests.
+
 - **Breaking:** replace `chrono` with `jiff` (RUSTSEC-2026-0543: `chrono` is
   unmaintained). Instants are now `jiff::Timestamp` and durations
   `jiff::SignedDuration`. This changes the public types of:

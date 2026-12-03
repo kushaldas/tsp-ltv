@@ -57,3 +57,41 @@ ab70853192e8346cbf6f0f5a147313a00dab600ecb11afab0cdf3e8847938a3a  slh-dsa-sha2-2
 2479f1ebf14ffd0aabc6f049b29231cf87bbfbbe4a6f078305d04fc6ee6d0c65  slh-dsa-sha2-256s-key.pem
 2c94a32f2b5e9465a2b3df7b9d1d045515e998f73b2c8a36447aa340b6a3a888  slh-dsa-sha2-256s-pubkey.der
 f58e8f1bff30da1754a8a0b45e3a29a844a20687ebba62b8c7ee681531e78d22  slh-dsa-sha2-256s-pubkey.pem
+
+## Generated verification corpus
+
+`generated/` contains root, intermediate, leaf, non-CA intermediate and revoked
+CRL fixtures for each of the nine parameter sets, plus a P-256 root and an
+ML-DSA-44 intermediate for the mixed-chain test. They are generated from the
+public keys above with Kryptering 0.7.1 by `tests/generate_pqc_fixtures.rs`.
+The mixed-chain root uses a new public test identity at generation time; its
+private key is not retained.
+
+Routine `tests/pqc.rs` tests load these DER files and verify their signatures.
+Each parameter set has its own test, allowing libtest to run them concurrently.
+Tests still check untrusted and expired chains, tampered signatures, prohibited
+parameters, mismatched key algorithms, non-CA intermediates, CRL revocation,
+and the mixed classical/PQ chain. The non-CA fixture's signature is verified
+before asserting that chain validation rejects it. The focused ML-DSA-44
+parameter regression tests still sign their deliberately malformed structures
+at runtime; those signatures are cheap and keep the negative cases explicit.
+
+Certificate validity is fixed at 2026-01-01 through 2036-01-01. Verification
+uses 2026-12-03, and the expiration case uses 2040-01-01. CRLs cover
+2026-12-01 through 2027-01-01. Tests do not depend on today's date.
+
+Regenerate from the repository root (signing is deliberately opt-in and uses
+release mode, with an 8 MiB stack per parallel algorithm worker):
+
+```sh
+cargo test --locked --release --no-default-features \
+  --features rustcrypto,post-quantum --test generate_pqc_fixtures \
+  -- --ignored --nocapture
+(cd tests/fixtures/pqc/generated && sha256sum *.der > SHA256SUMS)
+cargo test --locked --features post-quantum --test pqc
+```
+
+Randomized signatures and the mixed-chain root can change on regeneration.
+`generated/SHA256SUMS` identifies the committed artifacts; verify it with
+`sha256sum -c SHA256SUMS` from that directory. The generator is ignored during
+normal tests, so CI never rewrites fixtures or repeats SLH-DSA signing.
