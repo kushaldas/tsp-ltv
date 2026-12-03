@@ -786,6 +786,8 @@ fn find_attribute<'a>(
 /// - A combined OID (sha256WithRSAEncryption, ecdsa-with-SHA256, ...) is passed
 ///   through, but only after checking that the hash it encodes matches
 ///   `digestAlgorithm`; a mismatch is rejected rather than silently accepted.
+/// - Algorithm parameters are preserved for the shared verifier, including
+///   the requirement that PQ signature parameters be absent.
 fn verify_cms_signature(
     signed_attrs_der: &[u8],
     signature: &[u8],
@@ -793,7 +795,7 @@ fn verify_cms_signature(
     signature_algorithm: &AlgorithmIdentifierOwned,
     digest_alg: DigestAlgorithm,
 ) -> Result<(), TrustError> {
-    use crate::crypto::verify::verify_signature_by_oid;
+    use crate::crypto::verify::verify_signature_by_algid;
     use const_oid::db;
 
     let sig_alg_oid = &signature_algorithm.oid;
@@ -840,7 +842,11 @@ fn verify_cms_signature(
         *sig_alg_oid
     };
 
-    verify_signature_by_oid(signed_attrs_der, signature, spki_der, &resolved)
+    let resolved_algorithm = AlgorithmIdentifierOwned {
+        oid: resolved,
+        parameters: signature_algorithm.parameters.clone(),
+    };
+    verify_signature_by_algid(signed_attrs_der, signature, spki_der, &resolved_algorithm)
 }
 
 /// Verify an RSASSA-PSS `SignerInfo` signature strictly per its

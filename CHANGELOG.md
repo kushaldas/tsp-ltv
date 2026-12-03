@@ -13,6 +13,10 @@
 
 ### Security
 
+- Preserve CMS timestamp signature parameters during verification and compare
+  signed inner and outer CRL AlgorithmIdentifiers, rejecting prohibited PQ
+  parameters in either location.
+
 - Update `curve25519-dalek` to 5.1.0 (RUSTSEC-2026-0620, scalar multiplication
   arithmetic bug in the AVX-512 backend). It is pulled in through Kryptering's
   `ed25519-dalek` and `x25519-dalek`; this is a lockfile-only change.

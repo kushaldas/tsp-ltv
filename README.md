@@ -16,6 +16,11 @@ as specified in RFC 9881 and RFC 9909. Chain validity, CA constraints, key
 usage, trust anchors, and revocation policy remain enforced. This does not
 add PQ TLS, prehash signatures, SHAKE parameter sets, or composite signatures.
 
+CRL parsing and signature verification require the signed inner and outer
+AlgorithmIdentifiers to match, including their parameters. Timestamp-token
+verification preserves the full CMS signature AlgorithmIdentifier and rejects
+prohibited PQ parameters, including NULL.
+
 ## Features
 
 - **RFC 3161 timestamping** — TSA client and pool with failover, TimeStampReq/Resp

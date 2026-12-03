@@ -50,6 +50,9 @@ jobs:
       - name: Run tests (default RustCrypto + ring TLS)
         run: cargo test --locked
 
+      - name: Run tests (RustCrypto post-quantum + ring TLS)
+        run: cargo test --locked --features post-quantum
+
       - name: Test document-only RustCrypto
         run: cargo test --locked --no-default-features --features rustcrypto,legacy-algorithms
 
