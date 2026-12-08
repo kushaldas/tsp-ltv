@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.7.1 [2026-12-08]
+
+### Performance
+
+- Add O(1) DER and subject-name lookup indexes to `TrustStore`, eliminating
+  linear certificate store scans during chain building and duplicate checks.
+- Reuse the base64 decode buffer across certificates in `TrustStore::add_pem_data`.
+
+### Changed
+
+- Update Kryptering to 0.8.1.
+
 ## 0.7.0 [2026-12-03]
 
 ### Added

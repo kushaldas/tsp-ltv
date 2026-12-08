@@ -2,6 +2,7 @@
 
 use crate::error::TrustError;
 use der::{Decode, Encode};
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use x509_cert::Certificate;
 
@@ -333,6 +334,10 @@ struct TrustAnchor {
 #[derive(Clone)]
 pub struct TrustStore {
     anchors: Vec<TrustAnchor>,
+    /// O(1) exact-DER lookup set mirroring `anchors`.
+    der_index: HashSet<Vec<u8>>,
+    /// O(1) issuer-subject lookup mapping DER-encoded subject Name -> anchor indices.
+    subject_index: HashMap<Vec<u8>, Vec<usize>>,
     /// Human-readable label for diagnostics (e.g., "sig", "tsa", "svt").
     label: Option<String>,
     /// Signature-algorithm policy applied during chain verification. Defaults
@@ -346,6 +351,8 @@ impl TrustStore {
     pub fn new() -> Self {
         Self {
             anchors: Vec::new(),
+            der_index: HashSet::new(),
+            subject_index: HashMap::new(),
             label: None,
             signature_policy: crate::crypto::verify::SignaturePolicy::default(),
         }
@@ -562,14 +569,20 @@ impl TrustStore {
         }
     }
 
+    fn push_anchor(&mut self, cert: Certificate, der: Vec<u8>) {
+        let idx = self.anchors.len();
+        if let Ok(subject_der) = cert.tbs_certificate.subject.to_der() {
+            self.subject_index.entry(subject_der).or_default().push(idx);
+        }
+        self.der_index.insert(der.clone());
+        self.anchors.push(TrustAnchor { cert, der });
+    }
+
     /// Add a single trust anchor from DER-encoded bytes.
     pub fn add_der_certificate(&mut self, der: &[u8]) -> Result<(), TrustError> {
         let cert = Certificate::from_der(der)
             .map_err(|e| TrustError::CertificateParse(format!("DER decode failed: {e}")))?;
-        self.anchors.push(TrustAnchor {
-            cert,
-            der: der.to_vec(),
-        });
+        self.push_anchor(cert, der.to_vec());
         Ok(())
     }
 
@@ -578,7 +591,7 @@ impl TrustStore {
         let der = cert
             .to_der()
             .map_err(|e| TrustError::CertificateParse(format!("DER encode failed: {e}")))?;
-        self.anchors.push(TrustAnchor { cert, der });
+        self.push_anchor(cert, der);
         Ok(())
     }
 
@@ -588,6 +601,7 @@ impl TrustStore {
             .map_err(|e| TrustError::CertificateParse(format!("invalid UTF-8 in PEM: {e}")))?;
 
         let mut found_any = false;
+        let mut b64 = Vec::with_capacity(2048);
 
         // Parse PEM by looking for BEGIN/END CERTIFICATE markers
         let mut remaining = pem_str;
@@ -597,11 +611,13 @@ impl TrustStore {
                 let end = end_pos + "-----END CERTIFICATE-----".len();
                 let pem_block = &block_start[..end];
 
-                // Decode the base64 between the markers
-                let b64: String = pem_block
-                    .lines()
-                    .filter(|line| !line.starts_with("-----"))
-                    .collect();
+                // Decode the base64 between the markers using a reusable buffer
+                b64.clear();
+                for line in pem_block.lines() {
+                    if !line.starts_with("-----") {
+                        b64.extend_from_slice(line.as_bytes());
+                    }
+                }
 
                 use base64::Engine;
                 let der_bytes = base64::engine::general_purpose::STANDARD
@@ -634,7 +650,7 @@ impl TrustStore {
     ///
     /// Comparison is by raw DER bytes (exact match).
     pub fn contains_der(&self, cert_der: &[u8]) -> bool {
-        self.anchors.iter().any(|a| a.der == cert_der)
+        self.der_index.contains(cert_der)
     }
 
     /// Find the trust anchor that issued the given certificate, if any.
@@ -645,6 +661,17 @@ impl TrustStore {
     /// use [`verify_chain`](Self::verify_chain) for full validation.
     pub fn find_issuer(&self, cert: &Certificate) -> Option<&Certificate> {
         let issuer = &cert.tbs_certificate.issuer;
+        if let Ok(issuer_der) = issuer.to_der() {
+            if let Some(indices) = self.subject_index.get(&issuer_der) {
+                for &idx in indices {
+                    let anchor = &self.anchors[idx];
+                    if &anchor.cert.tbs_certificate.subject == issuer {
+                        return Some(&anchor.cert);
+                    }
+                }
+            }
+            return None;
+        }
         self.anchors.iter().find_map(|anchor| {
             if &anchor.cert.tbs_certificate.subject == issuer {
                 Some(&anchor.cert)
@@ -661,6 +688,22 @@ impl TrustStore {
     /// tried until one successfully verifies the certificate's signature.
     fn find_all_issuers(&self, cert: &Certificate) -> Vec<&Certificate> {
         let issuer = &cert.tbs_certificate.issuer;
+        if let Ok(issuer_der) = issuer.to_der() {
+            if let Some(indices) = self.subject_index.get(&issuer_der) {
+                return indices
+                    .iter()
+                    .filter_map(|&idx| {
+                        let anchor = &self.anchors[idx];
+                        if &anchor.cert.tbs_certificate.subject == issuer {
+                            Some(&anchor.cert)
+                        } else {
+                            None
+                        }
+                    })
+                    .collect();
+            }
+            return Vec::new();
+        }
         self.anchors
             .iter()
             .filter_map(|anchor| {
@@ -1131,6 +1174,61 @@ mod tests {
         let mut store = TrustStore::new();
         store.add_certificate(root.clone()).unwrap();
         (store, vec![leaf, mid, root])
+    }
+
+    #[test]
+    fn test_anchor_indexes_after_der_parsed_and_pem_insertion() {
+        use der::{pem::LineEnding, EncodePem};
+
+        let (_, chain) = ca_leaf_chain(None);
+        let (leaf, mid, root) = (&chain[0], &chain[1], &chain[2]);
+        let root_der = root.to_der().unwrap();
+        let mid_der = mid.to_der().unwrap();
+
+        let mut store = TrustStore::new();
+        store.add_der_certificate(&root_der).unwrap();
+        assert!(store.contains_der(&root_der));
+        assert_eq!(store.find_issuer(mid), Some(root));
+        assert!(!store.contains_der(&mid_der));
+        assert_eq!(store.find_issuer(leaf), None);
+
+        store.add_certificate(mid.clone()).unwrap();
+        assert!(store.contains_der(&mid_der));
+        assert_eq!(store.find_issuer(leaf), Some(mid));
+
+        let bundle = root.to_pem(LineEnding::LF).unwrap() + &mid.to_pem(LineEnding::LF).unwrap();
+        let mut pem_store = TrustStore::new();
+        pem_store.add_pem_data(bundle.as_bytes()).unwrap();
+        assert!(pem_store.contains_der(&root_der));
+        assert!(pem_store.contains_der(&mid_der));
+        assert_eq!(pem_store.find_issuer(mid), Some(root));
+        assert_eq!(pem_store.find_issuer(leaf), Some(mid));
+    }
+
+    #[test]
+    fn test_same_subject_lookup_and_chain_verification() {
+        use rsa::pkcs1v15::SigningKey;
+        use sha2::Sha256;
+        use x509_cert::builder::Profile;
+
+        let (_, chain) = ca_leaf_chain(None);
+        let (mid, root) = (&chain[1], &chain[2]);
+        let other_key = crate::test_support::rsa_key(2);
+        let other_root = issue_cert(
+            Profile::Root,
+            &root.tbs_certificate.subject.to_string(),
+            &other_key,
+            &SigningKey::<Sha256>::new(other_key.clone()),
+        );
+
+        let mut store = TrustStore::new();
+        store.add_certificate(other_root.clone()).unwrap();
+        let chain = std::slice::from_ref(mid);
+        assert!(store.verify_chain(chain, None).is_err());
+
+        store.add_certificate(root.clone()).unwrap();
+        assert_eq!(store.find_issuer(mid), Some(&other_root));
+        assert_eq!(store.verify_chain(chain, None).unwrap(), root);
     }
 
     #[test]
