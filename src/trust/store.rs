@@ -1177,6 +1177,61 @@ mod tests {
     }
 
     #[test]
+    fn test_anchor_indexes_after_der_parsed_and_pem_insertion() {
+        use der::{pem::LineEnding, EncodePem};
+
+        let (_, chain) = ca_leaf_chain(None);
+        let (leaf, mid, root) = (&chain[0], &chain[1], &chain[2]);
+        let root_der = root.to_der().unwrap();
+        let mid_der = mid.to_der().unwrap();
+
+        let mut store = TrustStore::new();
+        store.add_der_certificate(&root_der).unwrap();
+        assert!(store.contains_der(&root_der));
+        assert_eq!(store.find_issuer(mid), Some(root));
+        assert!(!store.contains_der(&mid_der));
+        assert_eq!(store.find_issuer(leaf), None);
+
+        store.add_certificate(mid.clone()).unwrap();
+        assert!(store.contains_der(&mid_der));
+        assert_eq!(store.find_issuer(leaf), Some(mid));
+
+        let bundle = root.to_pem(LineEnding::LF).unwrap() + &mid.to_pem(LineEnding::LF).unwrap();
+        let mut pem_store = TrustStore::new();
+        pem_store.add_pem_data(bundle.as_bytes()).unwrap();
+        assert!(pem_store.contains_der(&root_der));
+        assert!(pem_store.contains_der(&mid_der));
+        assert_eq!(pem_store.find_issuer(mid), Some(root));
+        assert_eq!(pem_store.find_issuer(leaf), Some(mid));
+    }
+
+    #[test]
+    fn test_same_subject_lookup_and_chain_verification() {
+        use rsa::pkcs1v15::SigningKey;
+        use sha2::Sha256;
+        use x509_cert::builder::Profile;
+
+        let (_, chain) = ca_leaf_chain(None);
+        let (mid, root) = (&chain[1], &chain[2]);
+        let other_key = crate::test_support::rsa_key(2);
+        let other_root = issue_cert(
+            Profile::Root,
+            &root.tbs_certificate.subject.to_string(),
+            &other_key,
+            &SigningKey::<Sha256>::new(other_key.clone()),
+        );
+
+        let mut store = TrustStore::new();
+        store.add_certificate(other_root.clone()).unwrap();
+        let chain = std::slice::from_ref(mid);
+        assert!(store.verify_chain(chain, None).is_err());
+
+        store.add_certificate(root.clone()).unwrap();
+        assert_eq!(store.find_issuer(mid), Some(&other_root));
+        assert_eq!(store.verify_chain(chain, None).unwrap(), root);
+    }
+
+    #[test]
     fn test_verify_chain_pathlen_rejects_ca_leaf_below_zero_constraint() {
         // mid_subca has pathLenConstraint = 0, but a CA (leaf_subca) sits below
         // it. The leaf must be counted, so the chain is rejected.
