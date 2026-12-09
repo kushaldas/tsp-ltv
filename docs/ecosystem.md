@@ -1,8 +1,35 @@
 # Dependency ecosystem status
 
-**Last reviewed:** 2026-11-30 (previous: 2026-11-08)
+**Last reviewed:** 2026-12-09 (previous: 2026-11-30)
 **Tool:** `cargo outdated --depth 1` against the top-level `Cargo.toml`
 **Scope:** direct deps only (transitives are `cargo audit`'s job)
+
+## Dependency alignment and audit refresh (2026-12-09, release 0.7.2)
+
+- Updated `kryptering` (`0.8.1 -> 0.8.2`) and upgraded standalone non-breaking
+  dependencies `base64` (`0.22.1 -> 0.23.1`) and `pem-rfc7468` (`0.7.0 ->
+  1.0.0`, `features = ["alloc"]`) to match downstream consumers (Bergshamra)
+  without breaking the `0.7.x` public API.
+- `cargo update` rolled forward 22 packages within Rust 1.88 MSRV, including
+  `jiff` (`1.1.0 -> 1.1.1`), `rustls` (`0.23.47 -> 0.23.48`), `hyper`
+  (`1.13.0 -> 1.13.1`), `slh-dsa` (`0.2.0-rc.5 -> 0.2.0`), `ml-kem`
+  (`0.3.4 -> 0.3.7`), `crypto-bigint` (`0.7.11 -> 0.7.12`), `getrandom`
+  (`0.4.3 -> 0.4.4`), and `serde` / `serde_core` / `serde_derive`
+  (`1.0.229 -> 1.0.230`, resolving yanked-crate audit warnings).
+- Still held on stable: `cms` (`0.2.3`; `0.3.0-rc.2` is still pre-release),
+  which anchors the `x509-cert 0.2` / `der 0.7` / `spki 0.7` / `const-oid 0.9`
+  format wave (also part of `tsp-ltv`'s public API, requiring a `0.8.0` bump
+  when `cms 0.3` ships stable) and the test-only `x509-cert/builder` stack
+  (`rsa 0.9`, `sha1 0.10`, `sha2 0.10`, `rand 0.8`). `reqwest 0.12` remains
+  deferred pending a deliberate TLS root-store feature decision; `rcgen`
+  (`=0.13.2`) and `time` (`=0.3.53`) remain pinned for Rust 1.88 MSRV.
+- Verification: `cargo audit --deny warnings` clean (0 vulnerabilities, 0
+  warnings, 279 packages, advisory DB `35cac1c5`, retaining the dev-only
+  `RUSTSEC-2023-0071` allow-list entry); `cargo test --locked --lib` (263
+  passed), minimal `rustcrypto,legacy-algorithms` (78 passed), AWS-LC (263
+  passed), `post-quantum` integration test `pqc` (12 passed); `cargo clippy
+  --locked --tests -- -D warnings`, `cargo +1.88.0 check --locked --tests`,
+  and `cargo fmt --all -- --check` all pass.
 
 ## Audit remediation and time library (2026-11-30)
 

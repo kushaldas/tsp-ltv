@@ -318,6 +318,8 @@ mod tests {
         certificate: CertificateDer<'static>,
         private_key: PrivateKeyDer<'static>,
     ) -> (u16, tokio::task::JoinHandle<()>) {
+        // Local test HTTPS fixture server using tokio-rustls's ring feature.
+        #[allow(deprecated)]
         let provider = rustls::crypto::ring::default_provider();
         let config = rustls::ServerConfig::builder_with_provider(Arc::new(provider))
             .with_safe_default_protocol_versions()
