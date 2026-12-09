@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.7.2 [2026-12-09]
+
+### Changed
+
+- Update Kryptering to `0.8.2`.
+- Upgrade `base64` from `0.22` to `0.23` and `pem-rfc7468` from `0.7` to `1.0`
+  (with `alloc`), aligning with downstream consumers such as Bergshamra.
+- Update `jiff` (`1.1.0 -> 1.1.1`), `rustls` (`0.23.47 -> 0.23.48`), `slh-dsa`
+  (`0.2.0-rc.5 -> 0.2.0`), `ml-kem` (`0.3.4 -> 0.3.7`), and other Rust
+  1.88-compatible lockfile dependencies, including replacing the yanked
+  `serde` / `serde_core` / `serde_derive` `1.0.229` releases with `1.0.230`.
+- Silence the `rustls 0.23.48` deprecation warning on the test-only
+  `rustls::crypto::ring::default_provider()` HTTPS fixture server.
+
 ## 0.7.1 [2026-12-08]
 
 ### Performance
