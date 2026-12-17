@@ -29,7 +29,7 @@ check that stays pending on docs-only PRs.
 - FIPS matrix: `fips_initialization` and `fips_attestation` on both x86-64 and
   ARM64. Each binary runs in a separate process/job so backend initialization
   cannot leak into the tests that require an uninitialized backend.
-- Rust 1.88 remains the MSRV check. AWS-LC dependency isolation checks the normal
+- Rust 1.89 remains the MSRV check. AWS-LC dependency isolation checks the normal
   dependency tree independently of test-only RSA fixture support.
 
 Matrices use `fail-fast: false`, have no artificial parallelism cap, and have

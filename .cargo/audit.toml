@@ -2,10 +2,11 @@
 
 [advisories]
 ignore = [
-    # RUSTSEC-2023-0071 — rsa 0.9.x "Marvin Attack" timing side channel.
-    # No fixed stable rsa release is available. tsp-ltv delegates RSA to
-    # Kryptering; deployments requiring timing-resistant private RSA should
-    # use its PKCS#11 path. Remove this entry when RustCrypto ships the fix.
+    # RUSTSEC-2023-0071 -- rsa 0.9.x "Marvin Attack" timing side channel.
+    # Production RSA runs through Kryptering (which uses patched rsa 0.10.0 or
+    # AWS-LC); rsa 0.9.10 remains in [dev-dependencies] only for x509-cert 0.2 /
+    # cms 0.2 test fixture generation. Remove this entry once the cms 0.3 format
+    # wave ships stable and test fixtures move off rsa 0.9.
     # Upstream: https://github.com/RustCrypto/RSA/issues/19
     "RUSTSEC-2023-0071",
 ]

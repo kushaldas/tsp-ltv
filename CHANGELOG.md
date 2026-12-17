@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.7.3 [2026-12-17]
+
+### Performance
+
+- Back `DigestHasher` with Kryptering's concrete unboxed `DigestContext`
+  instead of `Box<dyn DigestStream>`, eliminating heap allocation and dynamic
+  dispatch on streaming digest updates.
+
+### Changed
+
+- Update Kryptering to `0.8.3`, bringing the RustCrypto ECDSA P-521 prehash
+  verification fix (`ecdsa 0.17.1`, `p521 0.14.1`, replacing yanked
+  `ecdsa 0.17.0`) and aligning downstream consumers with Kryptering's
+  `0.8.3` release (which also adds PKCS#11 HSM session pool support; `tsp-ltv`
+  itself performs verification only and keeps `kryptering/pkcs11` disabled).
+- Raise MSRV from Rust `1.88` to Rust `1.89` to match Kryptering `0.8.3`,
+  updating CI and documentation.
+- Refresh Rust 1.89-compatible lockfile dependencies (`aws-lc-rs 1.20.0`,
+  `aes 0.9.4`, `keccak 0.2.4`, `ml-dsa 0.1.3`, `ml-kem 0.3.8`,
+  `rustls 0.23.49`, `tokio 1.54.2`, and related crates, dropping
+  `fs_extra 1.3.0`).
+
 ## 0.7.2 [2026-12-09]
 
 ### Changed
