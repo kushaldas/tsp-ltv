@@ -1,8 +1,37 @@
 # Dependency ecosystem status
 
-**Last reviewed:** 2026-12-09 (previous: 2026-11-30)
+**Last reviewed:** 2026-12-17 (previous: 2026-12-09)
 **Tool:** `cargo outdated --depth 1` against the top-level `Cargo.toml`
 **Scope:** direct deps only (transitives are `cargo audit`'s job)
+
+## Kryptering 0.8.3 and Rust 1.89 MSRV refresh (2026-12-17, release 0.7.3)
+
+- Updated `kryptering` (`0.8.2 -> 0.8.3`, `default-features = false`) and
+  raised MSRV from Rust `1.88` to Rust `1.89` to match Kryptering `0.8.3`.
+  `tsp-ltv` performs verification, hashing, RNG, and TLS operations only and
+  continues to keep `kryptering/pkcs11` disabled while staying version-aligned
+  with downstream consumers using Kryptering's PKCS#11 HSM session pool.
+- `cargo update` rolled forward 26 crates (and removed `fs_extra 1.3.0`)
+  within Rust 1.89 MSRV, including `ecdsa` (`0.17.0 -> 0.17.1`, replacing
+  yanked `0.17.0` and fixing P-521 FIPS 186-5 `bits2int`), `p521`
+  (`0.14.0 -> 0.14.1`), `aws-lc-rs` (`1.19.0 -> 1.20.0`), `aes`
+  (`0.9.2 -> 0.9.4`), `keccak` (`0.2.2 -> 0.2.4`), `ml-dsa`
+  (`0.1.2 -> 0.1.3`), `ml-kem` (`0.3.7 -> 0.3.8`), `rustls`
+  (`0.23.48 -> 0.23.49`), and `tokio` (`1.54.1 -> 1.54.2`).
+- `cargo outdated --depth 1` shows zero compatible direct updates remaining;
+  the format wave (`cms 0.2` / `x509-cert 0.2` / `der 0.7` / `spki 0.7` /
+  `const-oid 0.9`), test-only `rsa 0.9` / `sha1` / `sha2` / `rand`,
+  `reqwest 0.12`, and pinned dev-only `rcgen` (`=0.13.2`) / `time`
+  (`=0.3.53`) remain deferred for the reasons recorded below.
+- Verification: `cargo audit --deny warnings` clean (0 vulnerabilities, 0
+  warnings, 278 packages, advisory DB `79da0be5`, retaining the dev-only
+  `RUSTSEC-2023-0071` allow-list entry); `cargo test --locked` (264 unit + 8
+  doc passed), `post-quantum` integration test `pqc` (12 passed),
+  document-only `rustcrypto,legacy-algorithms` (79 unit + 3 doc passed),
+  AWS-LC (264 unit + 8 doc passed) with normal-dep RustCrypto isolation
+  verified; `cargo clippy --locked --tests -- -D warnings` (default and
+  `post-quantum`), `cargo +1.89.0 check --locked --tests`, `cargo fmt --all
+  -- --check`, and `cargo publish --dry-run --locked` all pass.
 
 ## Dependency alignment and audit refresh (2026-12-09, release 0.7.2)
 

@@ -135,7 +135,7 @@ impl DigestAlgorithm {
     /// Use this when you need to hash data in multiple chunks (e.g., the two
     /// ByteRange segments for PDF signing).
     pub fn new_hasher(&self) -> kryptering::Result<DigestHasher> {
-        kryptering::digest::new_digest((*self).into()).map(DigestHasher::new)
+        kryptering::digest::DigestContext::new((*self).into()).map(DigestHasher::new)
     }
 
     /// Output size of the digest in bytes.
@@ -203,15 +203,16 @@ impl std::fmt::Display for DigestAlgorithm {
 
 /// Opaque provider-backed streaming hasher.
 pub struct DigestHasher {
-    inner: Box<dyn kryptering::digest::DigestStream>,
+    inner: kryptering::digest::DigestContext,
 }
 
 impl DigestHasher {
-    fn new(inner: Box<dyn kryptering::digest::DigestStream>) -> Self {
+    fn new(inner: kryptering::digest::DigestContext) -> Self {
         Self { inner }
     }
 
     /// Feed data into the hasher.
+    #[inline]
     pub fn update(&mut self, data: &[u8]) {
         self.inner.update(data);
     }
@@ -499,6 +500,12 @@ mod tests {
             let streaming = hasher.finalize().unwrap();
             assert_eq!(one_shot, streaming, "mismatch for {alg:?}");
         }
+    }
+
+    #[test]
+    fn test_digest_hasher_is_send() {
+        fn assert_send<T: Send>() {}
+        assert_send::<DigestHasher>();
     }
 
     #[test]
